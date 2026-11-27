@@ -203,7 +203,16 @@ public class ExcelHelpers {
         Map<String, DataTypes.SpecialColumnConfig> file2SpecialColumnMap =
                 createSpecialColumnMap(file2SpecialColumns);
 
-//        List<String> specialColumns=file1SpecialColumnMap.get(column);
+        //reporting variables
+        int countOfMismatchValues=0;
+        int countOfMatchedAfterTransformation=0;
+        int countOfPIIData=0;
+        int countOfBothEmpty=0;
+        int countOfSheet1=0;
+        int countOfSheet2=0;
+        int countOfMatched=0;
+
+
 
         // Create excel file objects
         ExcelReader file1Reader =
@@ -252,6 +261,8 @@ public class ExcelHelpers {
 
         // Check for number of records
         int maxRows = Math.max(sorted1.size(), sorted2.size());
+        countOfSheet1=sorted1.size();
+        countOfSheet2=sorted2.size();
         boolean hasDifferences = false;
 
         // Validation check if files are empty
@@ -309,7 +320,7 @@ public class ExcelHelpers {
                             + " are extra columns in the second file "
                             + "that do not exist in the first file"
             );
-            csvRows.add(new String[]{
+            csvRows.add(2,new String[]{
                     "",
                     "",
                     missingColumnsFromSheet1.toString(),
@@ -329,7 +340,7 @@ public class ExcelHelpers {
                             + " are extra columns in the first file "
                             + "that do not exist in the second file"
             );
-            csvRows.add(new String[]{
+            csvRows.add(2,new String[]{
                     "",
                     "",
                     missingColumnsFromSheet2.toString(),
@@ -354,7 +365,7 @@ public class ExcelHelpers {
         for (int i = 0; i < maxRows; i++) {
             if (i >= sorted1.size()) {
                 DataTypes.ExcelRow row2 = sorted2.get(i);
-                csvRows.add(new String[]{
+                csvRows.add(3,new String[]{
                         "",
                         String.valueOf(row2.rowNumber()),
                         "",
@@ -371,7 +382,7 @@ public class ExcelHelpers {
 
             if (i >= sorted2.size()) {
                 DataTypes.ExcelRow row1 = sorted1.get(i);
-                csvRows.add(new String[]{
+                csvRows.add(3,new String[]{
                         String.valueOf(row1.rowNumber()),
                         "",
                         "",
@@ -491,34 +502,9 @@ public class ExcelHelpers {
                 if (bothEmpty
                         && (specialConfig1 != null || specialConfig2 != null)) {
 
-                    csvRows.add(new String[]{
-                            String.valueOf(row1.rowNumber()),
-                            String.valueOf(row2.rowNumber()),
-                            column,
-                            safeValue(originalValue1),
-                            safeValue(comparedValue1),
-                            safeValue(originalValue2),
-                            safeValue(comparedValue2),
-                            transformationDescription,
-                            "Matched values - both empty"
-                    });
-
                 } else if (piiMatched) {
 
-                    csvRows.add(new String[]{
-                            String.valueOf(row1.rowNumber()),
-                            String.valueOf(row2.rowNumber()),
-                            column,
-                            safeValue(originalValue1),
-                            safeValue(comparedValue1),
-                            safeValue(originalValue2),
-                            safeValue(comparedValue2),
-                            transformationDescription,
-                            "Matched PII encryption condition"
-                    });
-
                 } else if (!Objects.equals(comparedValue1, comparedValue2)) {
-
                     csvRows.add(new String[]{
                             String.valueOf(row1.rowNumber()),
                             String.valueOf(row2.rowNumber()),
@@ -534,18 +520,8 @@ public class ExcelHelpers {
                     hasDifferences = true;
 
                 } else if (!transformationDescription.isBlank()) {
-
-                    csvRows.add(new String[]{
-                            String.valueOf(row1.rowNumber()),
-                            String.valueOf(row2.rowNumber()),
-                            column,
-                            safeValue(originalValue1),
-                            safeValue(comparedValue1),
-                            safeValue(originalValue2),
-                            safeValue(comparedValue2),
-                            transformationDescription,
-                            "Matched after transformation"
-                    });
+                }
+                else {
                 }
             }
         }
