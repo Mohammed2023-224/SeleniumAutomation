@@ -82,7 +82,7 @@ public class ExcelReader  {
         List<DataTypes.ExcelRow> rows = new ArrayList<>();
         int numbOfColumns=sheetActions.getNumberOfColumnsByHeaders();
 //        List<DataTypes.ExcelRow> emptyRows = new ArrayList<>();
-        for (int i = 1; i < sheetActions.getNumberOfRows(); i++) {
+        for (int i = 1; i < sheetActions.getNumberOfRows()+1; i++) {
             LinkedHashMap<String, String> row = new LinkedHashMap<>();
             boolean hasData=false;
             for (int j = 0;
@@ -97,12 +97,6 @@ public class ExcelReader  {
                 }
                 row.put(currentKey, currentValue);
             }
-//            if(!hasData){
-//                emptyRows.add(new DataTypes.ExcelRow(i + 1, row));
-//            }
-//            if(emptyRows.size()>3){
-//                break;
-//            }
             if(hasData) {
                 rows.add(new DataTypes.ExcelRow(i + 1, row));
 //                emptyRows.clear();
