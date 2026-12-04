@@ -7,8 +7,7 @@ import engine.utils.Helpers;
 import engine.utils.propertyFilesHandlers.PropertyLoader;
 import java.math.BigDecimal;
 import java.nio.file.Path;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.text.Collator;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -50,10 +49,6 @@ public class ExcelHelpers {
 
                         boolean empty2 =
                                 value2 == null || value2.isBlank();
-
-                        /*
-                         * Always put empty values last.
-                         */
                         if (empty1 && empty2) {
                             return 0;
                         }
@@ -100,17 +95,13 @@ public class ExcelHelpers {
 
         String normalizedColumn =
                 normalizeHeader(column);
-
         for (Map.Entry<String, String> entry
                 : row.values().entrySet()) {
-
             if (normalizeHeader(entry.getKey())
                     .equals(normalizedColumn)) {
-
                 return entry.getValue();
             }
         }
-
         throw new IllegalArgumentException(
                 "Sorting column '"
                         + column
@@ -118,33 +109,6 @@ public class ExcelHelpers {
                         + row.values().keySet()
         );
     }
-
-
-    private static String getColumnValue(
-            DataTypes.ExcelRow row,
-            String requestedColumn) {
-
-        if (row == null || requestedColumn == null) {
-            return null;
-        }
-
-        String normalizedRequested =
-                normalizeHeader(requestedColumn);
-
-        for (Map.Entry<String, String> entry
-                : row.values().entrySet()) {
-
-            String normalizedActual =
-                    normalizeHeader(entry.getKey());
-
-            if (normalizedActual.equals(normalizedRequested)) {
-                return entry.getValue();
-            }
-        }
-
-        return null;
-    }
-
 
     private static int compareValues(
             String a,
@@ -156,8 +120,11 @@ public class ExcelHelpers {
             String valueA = a.trim();
             String valueB = b.trim();
             return switch (type) {
-                case STRING ->
-                        valueA.compareTo(valueB);
+                case STRING -> {
+                    Collator collator = Collator.getInstance(Locale.ENGLISH);
+                    collator.setStrength(Collator.SECONDARY);
+                    yield collator.compare(valueA, valueB);
+                }
                 case INTEGER, DECIMAL ->
                         new BigDecimal(valueA)
                                 .compareTo(new BigDecimal(valueB));
@@ -178,10 +145,9 @@ public class ExcelHelpers {
 
     private static String normalizeHeader(String header) {
         return header == null ? null :
-                header.replaceAll("[_\\/&\s-]+", "")
+                header.replaceAll("[_\\/&\\s-]+", "")
                         .toLowerCase(Locale.ROOT);
     }
-
 
     public static void compareRows(String configurationFile) {
         // Load configuration
@@ -231,7 +197,7 @@ public class ExcelHelpers {
            List<DataTypes.ExcelRow> sorted1 =
                    sortRows(
                            file1Reader.readListedMapNoColumnCondition(),
-                           getSortingValues(
+                           parseSortingValues(
                                    (String) configFile.get("file1Sorting")
                            ).toArray(DataTypes.SortConfig[]::new)
                    );
@@ -239,7 +205,7 @@ public class ExcelHelpers {
         List<DataTypes.ExcelRow> sorted2 =
                 sortRows(
                         file2Reader.readListedMapNoColumnCondition(),
-                        getSortingValues(
+                        parseSortingValues(
                                 (String) configFile.get("file2Sorting")
                         ).toArray(DataTypes.SortConfig[]::new)
                 );
@@ -251,6 +217,8 @@ public class ExcelHelpers {
                 configFile.get("firstFile") + " Excel Row",
                 configFile.get("secondFile") + " Excel Row",
                 "Column",
+                "Unique column Name "+configFile.get("file1Sheet") ,
+                "Unique column Name "+configFile.get("file2Sheet"),
                 configFile.get("file1Sheet") + " Original Value",
                 configFile.get("file1Sheet") + " Compared Value",
                 configFile.get("file2Sheet") + " Original Value",
@@ -258,6 +226,69 @@ public class ExcelHelpers {
                 "Transformation",
                 "Mismatch Type"
         });
+
+        String file1UniqueColumn =
+                (String) configFile.get("file1UniqueColumn");
+        String file2UniqueColumn =
+                (String) configFile.get("file2UniqueColumn");
+
+
+        if (file1UniqueColumn != null &&
+                !file1UniqueColumn.isBlank() &&
+                file2UniqueColumn != null &&
+                !file2UniqueColumn.isBlank()) {
+
+            RowExistenceResult result =
+                    validateRowExistence(
+                            sorted1,
+                            sorted2,
+                            file1UniqueColumn,
+                            file2UniqueColumn
+                    );
+            if (!result.extraInFile1().isEmpty()) {
+
+                String extraIDs = result.extraInFile1().stream()
+                        .map(row -> getSortValue(row, file1UniqueColumn))
+                        .collect(Collectors.joining(", "));
+
+                csvRows.add(new String[]{
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        extraIDs,
+                        "",
+                        "",
+                        "",
+                        "",
+                        "Extra IDs in file1"
+                });
+            }
+
+            if (!result.extraInFile2().isEmpty()) {
+                String extraIDs = result.extraInFile2().stream()
+                        .map(row -> getSortValue(row, file2UniqueColumn))
+                        .collect(Collectors.joining(", "));
+
+                csvRows.add(new String[]{
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        extraIDs,
+                        "",
+                        "",
+                        "Extra IDs in file2"
+                });
+            }
+
+            sorted1 = result.matchedFile1();
+            sorted2 = result.matchedFile2();
+        }
 
         // Check for number of records
         int maxRows = Math.max(sorted1.size(), sorted2.size());
@@ -270,7 +301,6 @@ public class ExcelHelpers {
             Loggers.logInfo("Both Excel files are empty.");
             return;
         }
-
         // Get the headers of the excel sheet
         Map<String, String> headers1 =
                 sorted1.isEmpty()
@@ -320,10 +350,12 @@ public class ExcelHelpers {
                             + " are extra columns in the second file "
                             + "that do not exist in the first file"
             );
-            csvRows.add(2,new String[]{
+            csvRows.add(new String[]{
                     "",
                     "",
                     missingColumnsFromSheet1.toString(),
+                    "",
+                    "",
                     "",
                     "",
                     "",
@@ -340,10 +372,12 @@ public class ExcelHelpers {
                             + " are extra columns in the first file "
                             + "that do not exist in the second file"
             );
-            csvRows.add(2,new String[]{
+            csvRows.add(new String[]{
                     "",
                     "",
                     missingColumnsFromSheet2.toString(),
+                    "",
+                    "",
                     "",
                     "",
                     "",
@@ -361,13 +395,16 @@ public class ExcelHelpers {
         columns.addAll(headers1.keySet());
         columns.addAll(headers2.keySet());
 
+
 // Compare the row count and detect extra row in every sheet
         for (int i = 0; i < maxRows; i++) {
             if (i >= sorted1.size()) {
                 DataTypes.ExcelRow row2 = sorted2.get(i);
-                csvRows.add(3,new String[]{
+                csvRows.add(new String[]{
                         "",
                         String.valueOf(row2.rowNumber()),
+                        "",
+                        "",
                         "",
                         "",
                         "",
@@ -382,8 +419,10 @@ public class ExcelHelpers {
 
             if (i >= sorted2.size()) {
                 DataTypes.ExcelRow row1 = sorted1.get(i);
-                csvRows.add(3,new String[]{
+                csvRows.add(new String[]{
                         String.valueOf(row1.rowNumber()),
+                        "",
+                        "",
                         "",
                         "",
                         row1.values().toString(),
@@ -457,6 +496,7 @@ public class ExcelHelpers {
                     );
                 }
 
+
                 if (specialConfig1 == null
                         && specialConfig2 == null
                         && comparedValue1 != null
@@ -504,11 +544,13 @@ public class ExcelHelpers {
 
                 } else if (piiMatched) {
 
-                } else if (!Objects.equals(comparedValue1, comparedValue2)) {
+                } else if (!Objects.equals(comparedValue1, comparedValue2) ) {
                     csvRows.add(new String[]{
                             String.valueOf(row1.rowNumber()),
                             String.valueOf(row2.rowNumber()),
                             column,
+                            Objects.equals(file1UniqueColumn, "") ? "":row1.values().get(file1UniqueColumn),
+                            Objects.equals(file2UniqueColumn, "") ? "": row2.values().get(file2UniqueColumn),
                             safeValue(originalValue1),
                             safeValue(comparedValue1),
                             safeValue(originalValue2),
@@ -541,12 +583,12 @@ public class ExcelHelpers {
         }
     }
 
-    private static List<DataTypes.SortConfig> getSortingValues(String input){
+    private static List<DataTypes.SortConfig> parseSortingValues(String input){
         List<DataTypes.SortConfig> newList= new ArrayList<>();
         if (input.isEmpty()){
             return  List.of();
         }
-        String[] splitInput= input.split(",");
+        String[] splitInput= input.split(";");
         for (String s: splitInput){
             String[] secondSplitString= s.split(":");
             String columnName=secondSplitString[0].trim();
@@ -555,26 +597,6 @@ public class ExcelHelpers {
             newList.add(new DataTypes.SortConfig(columnName, defineSortingClassesByString(columnType),defineDirection(columnSortingDirection)));
         }
         return newList;
-    }
-
-    private static String getSpecialCriteria(String input){
-       return "";
-    }
-
-    private Class<?> defineClassesByString(String type) {
-        return switch (type.trim().toLowerCase()) {
-            case "string" -> String.class;
-            case "integer", "int" -> Integer.class;
-            case "long" -> Long.class;
-            case "double" -> Double.class;
-            case "float" -> Float.class;
-            case "boolean" -> Boolean.class;
-            case "date" -> LocalDate.class;
-            case "datetime" -> LocalDateTime.class;
-            default -> throw new IllegalArgumentException(
-                    "Unsupported data type: " + type
-            );
-        };
     }
 
     private static ColumnTypes defineSortingClassesByString(String type) {
@@ -671,5 +693,97 @@ public class ExcelHelpers {
         return value == null ? "" : value;
     }
 
+    private static RowExistenceResult validateRowExistence(
+            List<DataTypes.ExcelRow> file1Rows,
+            List<DataTypes.ExcelRow> file2Rows,
+            String file1UniqueColumn,
+            String file2UniqueColumn) {
 
+        Map<String, DataTypes.ExcelRow> file1Map = new LinkedHashMap<>();
+        Map<String, DataTypes.ExcelRow> file2Map = new LinkedHashMap<>();
+
+        // Build File 1 lookup
+        for (DataTypes.ExcelRow row : file1Rows) {
+
+            String id = getSortValue(row, file1UniqueColumn);
+
+            if (id == null || id.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Empty unique ID in File 1 at row " + row.rowNumber()
+                );
+            }
+
+            if (file1Map.putIfAbsent(id, row) != null) {
+                throw new IllegalArgumentException(
+                        "Duplicate unique ID '" + id
+                                + "' in File 1 at row " + row.rowNumber()
+                );
+            }
+        }
+
+        // Build File 2 lookup
+        for (DataTypes.ExcelRow row : file2Rows) {
+
+            String id = getSortValue(row, file2UniqueColumn);
+
+            if (id == null || id.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Empty unique ID in File 2 at row " + row.rowNumber()
+                );
+            }
+
+            if (file2Map.putIfAbsent(id, row) != null) {
+                throw new IllegalArgumentException(
+                        "Duplicate unique ID '" + id
+                                + "' in File 2 at row " + row.rowNumber()
+                );
+            }
+        }
+
+        List<DataTypes.ExcelRow> extraInFile1 = new ArrayList<>();
+        List<DataTypes.ExcelRow> extraInFile2 = new ArrayList<>();
+
+        List<DataTypes.ExcelRow> matchedFile1 = new ArrayList<>();
+        List<DataTypes.ExcelRow> matchedFile2 = new ArrayList<>();
+
+        // Check File 1 against File 2
+        for (Map.Entry<String, DataTypes.ExcelRow> entry : file1Map.entrySet()) {
+
+            String id = entry.getKey();
+
+            DataTypes.ExcelRow file2Row = file2Map.get(id);
+
+            if (file2Row == null) {
+
+                extraInFile1.add(entry.getValue());
+
+            } else {
+
+                matchedFile1.add(entry.getValue());
+                matchedFile2.add(file2Row);
+            }
+        }
+
+        // Check File 2 against File 1
+        for (Map.Entry<String, DataTypes.ExcelRow> entry : file2Map.entrySet()) {
+
+            if (!file1Map.containsKey(entry.getKey())) {
+                extraInFile2.add(entry.getValue());
+            }
+        }
+
+        return new RowExistenceResult(
+                extraInFile1,
+                extraInFile2,
+                matchedFile1,
+                matchedFile2
+        );
+    }
+
+    record RowExistenceResult(
+            List<DataTypes.ExcelRow> extraInFile1,
+            List<DataTypes.ExcelRow> extraInFile2,
+            List<DataTypes.ExcelRow> matchedFile1,
+            List<DataTypes.ExcelRow> matchedFile2
+    ) {}
 }
