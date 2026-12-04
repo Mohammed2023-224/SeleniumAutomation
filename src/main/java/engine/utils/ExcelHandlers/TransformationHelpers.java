@@ -415,32 +415,17 @@ public class TransformationHelpers {
     }
 
     private static boolean isEncryptedValue(String value) {
+            if (value == null || value.isBlank()) {
+                return false;
+            }
+            try {
+                byte[] decoded = Base64.getDecoder().decode(value.trim());
+                return decoded.length >= 8;
 
-        if (value == null || value.isBlank()) {
-            return false;
-        }
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
 
-        String trimmed = value.trim();
-
-        return trimmed.startsWith("ASbusE")
-                && trimmed.matches(
-                "^[A-Za-z0-9+/]+={0,2}$"
-        );
-    }
-
-    private static boolean isBase64(String value) {
-
-        if (value == null || value.isBlank()) {
-            return false;
-        }
-
-        try {
-            Base64.getDecoder().decode(value.trim());
-            return true;
-
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
     }
 
     public static boolean isPiiMatch(
@@ -449,52 +434,52 @@ public class TransformationHelpers {
             DataTypes.SpecialColumnConfig config1,
             DataTypes.SpecialColumnConfig config2) {
 
-        boolean file1PiiPlain =
-                hasTransformation(config1, "piiplain");
+        boolean file1Encrypted =
+                hasTransformation(config1, "piiencrypted");
 
-        boolean file2PiiEncrypted =
+        boolean file2Encrypted =
                 hasTransformation(config2, "piiencrypted");
 
-        /*
-         * Handle configuration where only File 2 declares
-         * that encryption is required.
-         */
-        if (file2PiiEncrypted) {
+        boolean file1Empty =
+                originalValue1 == null || originalValue1.isBlank();
 
-            boolean file1Empty =
-                    originalValue1 == null
-                            || originalValue1.isBlank();
+        boolean file2Empty =
+                originalValue2 == null || originalValue2.isBlank();
 
-            boolean file2Empty =
-                    originalValue2 == null
-                            || originalValue2.isBlank();
+        // No PII configuration
+        if (!file1Encrypted && !file2Encrypted) {
+            return false;
+        }
 
-            // Blank -> Blank is valid
-            if (file1Empty && file2Empty) {
-                return true;
-            }
+        // Both empty
+        if (file1Empty && file2Empty) {
+            return true;
+        }
 
-            // One blank and one populated is NOT valid
-            if (file1Empty || file2Empty) {
+        // Validate File 1 if configured as encrypted
+        if (file1Encrypted && !file1Empty) {
+            if (!isEncryptedValue(originalValue1)) {
                 return false;
             }
-
-            // File 1 contains PII and File 2 must be encrypted
-            return isEncryptedValue(originalValue2);
         }
 
-        /*
-         * If both sides explicitly use PII transformations.
-         */
-        if (file1PiiPlain && file2PiiEncrypted) {
-
-            return Objects.equals(
-                    transformValue(originalValue1, config1),
-                    transformValue(originalValue2, config2)
-            );
+        // Validate File 2 if configured as encrypted
+        if (file2Encrypted && !file2Empty) {
+            if (!isEncryptedValue(originalValue2)) {
+                return false;
+            }
         }
 
-        return false;
+        // An encrypted value must exist when only one side is populated
+        if (file1Empty && !file2Empty) {
+            return file2Encrypted;
+        }
+
+        if (file2Empty && !file1Empty) {
+            return file1Encrypted;
+        }
+
+        return true;
     }
 
     private static boolean hasTransformation(
@@ -512,5 +497,18 @@ public class TransformationHelpers {
                         transformation.operation()
                                 .equalsIgnoreCase(operation)
                 );
+    }
+
+    private static boolean isPossiblyEncrypted(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(value.trim());
+            return decoded.length >= 8;
+
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 }
