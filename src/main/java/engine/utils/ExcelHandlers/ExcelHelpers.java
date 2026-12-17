@@ -1,6 +1,7 @@
 package engine.utils.ExcelHandlers;
 
 import engine.enums.ColumnTypes;
+import engine.exceptions.CustomExceptions;
 import engine.reporters.Loggers;
 import engine.utils.DataTypes;
 import engine.utils.Helpers;
@@ -209,7 +210,10 @@ public class ExcelHelpers {
                                 (String) configFile.get("file2Sorting")
                         ).toArray(DataTypes.SortConfig[]::new)
                 );
-
+        String file1UniqueColumn =
+                (String) configFile.get("file1UniqueColumn");
+        String file2UniqueColumn =
+                (String) configFile.get("file2UniqueColumn");
 
         // Prepare the header for the CSV file
         List<String[]> csvRows = new ArrayList<>();
@@ -217,8 +221,8 @@ public class ExcelHelpers {
                 configFile.get("firstFile") + " Excel Row",
                 configFile.get("secondFile") + " Excel Row",
                 "Column",
-                "Unique column Name "+configFile.get("file1Sheet") ,
-                "Unique column Name "+configFile.get("file2Sheet"),
+                "Unique columns "+file1UniqueColumn +" in file "+configFile.get("file1Sheet") ,
+                "Unique column Name "+file2UniqueColumn +" in file "+configFile.get("file2Sheet"),
                 configFile.get("file1Sheet") + " Original Value",
                 configFile.get("file1Sheet") + " Compared Value",
                 configFile.get("file2Sheet") + " Original Value",
@@ -227,10 +231,7 @@ public class ExcelHelpers {
                 "Mismatch Type"
         });
 
-        String file1UniqueColumn =
-                (String) configFile.get("file1UniqueColumn");
-        String file2UniqueColumn =
-                (String) configFile.get("file2UniqueColumn");
+
 
 
         if (file1UniqueColumn != null &&
@@ -238,51 +239,34 @@ public class ExcelHelpers {
                 file2UniqueColumn != null &&
                 !file2UniqueColumn.isBlank()) {
 
-            RowExistenceResult result =
-                    validateRowExistence(
-                            sorted1,
-                            sorted2,
-                            file1UniqueColumn,
-                            file2UniqueColumn
-                    );
+            RowExistenceResult result = validateRowExistence(
+                    sorted1,
+                    sorted2,
+                    file1UniqueColumn,
+                    file2UniqueColumn
+            );
+
+// Extra records in File 1
             if (!result.extraInFile1().isEmpty()) {
 
-                String extraIDs = result.extraInFile1().stream()
-                        .map(row -> getSortValue(row, file1UniqueColumn))
-                        .collect(Collectors.joining(", "));
-
                 csvRows.add(new String[]{
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        extraIDs,
-                        "",
-                        "",
-                        "",
-                        "",
-                        "Extra IDs in file1"
+                        result.extraInFile1().stream()
+                                .map(row -> buildCompositeKey(row, file1UniqueColumn))
+                                .collect(Collectors.joining(", ")),
+                        "", "", "", "", "", "", "",
+                        "Extra record using unique columns in file1"
                 });
             }
 
+// Extra records in File 2
             if (!result.extraInFile2().isEmpty()) {
-                String extraIDs = result.extraInFile2().stream()
-                        .map(row -> getSortValue(row, file2UniqueColumn))
-                        .collect(Collectors.joining(", "));
 
                 csvRows.add(new String[]{
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        extraIDs,
-                        "",
-                        "",
-                        "Extra IDs in file2"
+                        result.extraInFile2().stream()
+                                .map(row -> buildCompositeKey(row, file2UniqueColumn))
+                                .collect(Collectors.joining(", ")),
+                        "", "", "", "", "", "", "",
+                        "Extra record using unique columns  in file2"
                 });
             }
 
@@ -298,8 +282,7 @@ public class ExcelHelpers {
 
         // Validation check if files are empty
         if (sorted1.isEmpty() && sorted2.isEmpty()) {
-            Loggers.logInfo("Both Excel files are empty.");
-            return;
+            throw new CustomExceptions("ُEither the files are empty or no matched rows");
         }
         // Get the headers of the excel sheet
         Map<String, String> headers1 =
@@ -496,7 +479,6 @@ public class ExcelHelpers {
                     );
                 }
 
-
                 if (specialConfig1 == null
                         && specialConfig2 == null
                         && comparedValue1 != null
@@ -549,8 +531,12 @@ public class ExcelHelpers {
                             String.valueOf(row1.rowNumber()),
                             String.valueOf(row2.rowNumber()),
                             column,
-                            Objects.equals(file1UniqueColumn, "") ? "":row1.values().get(file1UniqueColumn),
-                            Objects.equals(file2UniqueColumn, "") ? "": row2.values().get(file2UniqueColumn),
+                            file1UniqueColumn == null || file1UniqueColumn.isBlank()
+                                    ? ""
+                                    : buildCompositeKey(row1, file1UniqueColumn),
+                            file2UniqueColumn == null || file2UniqueColumn.isBlank()
+                                    ? ""
+                                    : buildCompositeKey(row2, file2UniqueColumn),
                             safeValue(originalValue1),
                             safeValue(comparedValue1),
                             safeValue(originalValue2),
@@ -696,8 +682,8 @@ public class ExcelHelpers {
     private static RowExistenceResult validateRowExistence(
             List<DataTypes.ExcelRow> file1Rows,
             List<DataTypes.ExcelRow> file2Rows,
-            String file1UniqueColumn,
-            String file2UniqueColumn) {
+            String file1UniqueColumns,
+            String file2UniqueColumns) {
 
         Map<String, DataTypes.ExcelRow> file1Map = new LinkedHashMap<>();
         Map<String, DataTypes.ExcelRow> file2Map = new LinkedHashMap<>();
@@ -705,17 +691,17 @@ public class ExcelHelpers {
         // Build File 1 lookup
         for (DataTypes.ExcelRow row : file1Rows) {
 
-            String id = getSortValue(row, file1UniqueColumn);
+            String id = buildCompositeKey(row, file1UniqueColumns);
 
-            if (id == null || id.isBlank()) {
+            if (id.isBlank()) {
                 throw new IllegalArgumentException(
-                        "Empty unique ID in File 1 at row " + row.rowNumber()
+                        "Empty unique columns in File 1 at row " + row.rowNumber()
                 );
             }
 
             if (file1Map.putIfAbsent(id, row) != null) {
                 throw new IllegalArgumentException(
-                        "Duplicate unique ID '" + id
+                        "Duplicate unique columns '" + id
                                 + "' in File 1 at row " + row.rowNumber()
                 );
             }
@@ -724,17 +710,17 @@ public class ExcelHelpers {
         // Build File 2 lookup
         for (DataTypes.ExcelRow row : file2Rows) {
 
-            String id = getSortValue(row, file2UniqueColumn);
+            String id = buildCompositeKey(row, file2UniqueColumns);
 
-            if (id == null || id.isBlank()) {
+            if (id.isBlank()) {
                 throw new IllegalArgumentException(
-                        "Empty unique ID in File 2 at row " + row.rowNumber()
+                        "Empty unique columns in File 2 at row " + row.rowNumber()
                 );
             }
 
             if (file2Map.putIfAbsent(id, row) != null) {
                 throw new IllegalArgumentException(
-                        "Duplicate unique ID '" + id
+                        "Duplicate unique columns '" + id
                                 + "' in File 2 at row " + row.rowNumber()
                 );
             }
@@ -754,11 +740,8 @@ public class ExcelHelpers {
             DataTypes.ExcelRow file2Row = file2Map.get(id);
 
             if (file2Row == null) {
-
                 extraInFile1.add(entry.getValue());
-
             } else {
-
                 matchedFile1.add(entry.getValue());
                 matchedFile2.add(file2Row);
             }
@@ -778,6 +761,78 @@ public class ExcelHelpers {
                 matchedFile1,
                 matchedFile2
         );
+    }
+
+    private static String buildCompositeKey(
+            DataTypes.ExcelRow row,
+            String uniqueColumns) {
+
+        if (uniqueColumns == null || uniqueColumns.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Unique columns configuration cannot be empty"
+            );
+        }
+
+        String[] columns = uniqueColumns.split(";", -1);
+
+        List<String> keyParts = new ArrayList<>();
+
+        for (String columnConfig : columns) {
+
+            String[] parts = columnConfig.trim().split(":", -1);
+
+            if (parts.length > 2) {
+                throw new IllegalArgumentException(
+                        "Invalid unique column configuration: " + columnConfig
+                );
+            }
+
+            String column = parts[0].trim();
+
+            boolean isDate = parts.length == 2
+                    && parts[1].trim().equalsIgnoreCase("date");
+
+            if (column.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Empty column name in unique columns configuration "
+                );
+            }
+
+            if (parts.length == 2 && !isDate) {
+                throw new IllegalArgumentException(
+                        "Unsupported unique column type: " + parts[1]
+                );
+            }
+
+            String value = getSortValue(row, column);
+
+            if (value == null || value.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Empty unique key component for column '"
+                                + column + "' at row " + row.rowNumber()
+                );
+            }
+            value = normalizeCompositeKeyValue(value, isDate);
+            keyParts.add(value);
+        }
+        return String.join(" ", keyParts);
+    }
+
+    private static String normalizeCompositeKeyValue(
+            String value,
+            boolean isDate) {
+
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+
+        value = value.trim().replaceAll("\\s+", " ");
+
+        if (isDate) {
+            value = Helpers.formatDates("yyyy-MM-dd", value);
+        }
+
+        return value == null ? "" : value.trim().replaceAll("\\s+", " ");
     }
 
     record RowExistenceResult(
