@@ -3,6 +3,7 @@ package engine.utils.ExcelHandlers;
 import engine.enums.ColumnTypes;
 import engine.exceptions.CustomExceptions;
 import engine.reporters.Loggers;
+import engine.utils.CSVHandlers.CsvReader;
 import engine.utils.DataTypes;
 import engine.utils.Helpers;
 import engine.utils.propertyFilesHandlers.PropertyLoader;
@@ -181,35 +182,33 @@ public class ExcelHelpers {
 
 
 
-        // Create excel file objects
-        ExcelReader file1Reader =
-                new ExcelReader(
-                        (String) configFile.get("firstFile"),
-                        (String) configFile.get("file1Sheet")
-                );
+        // Read File 1 (Excel or CSV)
+        List<DataTypes.ExcelRow> file1Rows = readFile(
+                (String) configFile.get("firstFile"),
+                (String) configFile.get("file1Sheet")
+        );
 
-        ExcelReader file2Reader =
-                new ExcelReader(
-                        (String) configFile.get("secondFile"),
-                        (String) configFile.get("file2Sheet")
-                );
+// Read File 2 (Excel or CSV)
+        List<DataTypes.ExcelRow> file2Rows = readFile(
+                (String) configFile.get("secondFile"),
+                (String) configFile.get("file2Sheet")
+        );
 
-            // read excel as list containing the row number and the records for the row as linked hash map then sort the values as per any record in linked hash maps and return the sorted list
-           List<DataTypes.ExcelRow> sorted1 =
-                   sortRows(
-                           file1Reader.readListedMapNoColumnCondition(),
-                           parseSortingValues(
-                                   (String) configFile.get("file1Sorting")
-                           ).toArray(DataTypes.SortConfig[]::new)
-                   );
+// Sort File 1
+        List<DataTypes.ExcelRow> sorted1 = sortRows(
+                file1Rows,
+                parseSortingValues(
+                        (String) configFile.get("file1Sorting")
+                ).toArray(DataTypes.SortConfig[]::new)
+        );
 
-        List<DataTypes.ExcelRow> sorted2 =
-                sortRows(
-                        file2Reader.readListedMapNoColumnCondition(),
-                        parseSortingValues(
-                                (String) configFile.get("file2Sorting")
-                        ).toArray(DataTypes.SortConfig[]::new)
-                );
+// Sort File 2
+        List<DataTypes.ExcelRow> sorted2 = sortRows(
+                file2Rows,
+                parseSortingValues(
+                        (String) configFile.get("file2Sorting")
+                ).toArray(DataTypes.SortConfig[]::new)
+        );
         String file1UniqueColumn =
                 (String) configFile.get("file1UniqueColumn");
         String file2UniqueColumn =
@@ -567,6 +566,35 @@ public class ExcelHelpers {
         if (!hasDifferences) {
             Loggers.logInfo("Excel files match.");
         }
+    }
+
+    private static List<DataTypes.ExcelRow> readFile(
+            String filePath,
+            String sheetName) {
+
+        if (filePath == null || filePath.isBlank()) {
+            throw new IllegalArgumentException(
+                    "File path cannot be null or empty"
+            );
+        }
+
+        String extension = filePath.trim().toLowerCase(Locale.ROOT);
+
+        if (extension.endsWith(".csv")) {
+
+            return new CsvReader(filePath)
+                    .readListedMapNoColumnCondition();
+
+        } else if (extension.endsWith(".xlsx")) {
+
+            return new ExcelReader(filePath, sheetName)
+                    .readListedMapNoColumnCondition();
+
+        }
+
+        throw new IllegalArgumentException(
+                "Unsupported file format: " + filePath
+        );
     }
 
     private static List<DataTypes.SortConfig> parseSortingValues(String input){
