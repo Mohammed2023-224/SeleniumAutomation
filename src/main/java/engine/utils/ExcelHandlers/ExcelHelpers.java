@@ -230,9 +230,7 @@ public class ExcelHelpers {
                 "Mismatch Type"
         });
 
-
-
-
+        boolean hasDifferences = false;
         if (file1UniqueColumn != null &&
                 !file1UniqueColumn.isBlank() &&
                 file2UniqueColumn != null &&
@@ -245,6 +243,7 @@ public class ExcelHelpers {
                     file2UniqueColumn
             );
 
+
 // Extra records in File 1
             if (!result.extraInFile1().isEmpty()) {
 
@@ -255,6 +254,8 @@ public class ExcelHelpers {
                         "", "", "", "", "", "", "",
                         "Extra record using unique columns in file1"
                 });
+                hasDifferences = true;
+
             }
 
 // Extra records in File 2
@@ -267,6 +268,7 @@ public class ExcelHelpers {
                         "", "", "", "", "", "", "",
                         "Extra record using unique columns  in file2"
                 });
+                hasDifferences = true;
             }
 
             sorted1 = result.matchedFile1();
@@ -277,7 +279,6 @@ public class ExcelHelpers {
         int maxRows = Math.max(sorted1.size(), sorted2.size());
         countOfSheet1=sorted1.size();
         countOfSheet2=sorted2.size();
-        boolean hasDifferences = false;
 
         // Validation check if files are empty
         if (sorted1.isEmpty() && sorted2.isEmpty()) {
