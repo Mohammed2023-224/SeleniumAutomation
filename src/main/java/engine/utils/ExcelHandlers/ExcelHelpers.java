@@ -452,7 +452,8 @@ public class ExcelHelpers {
 
                     comparedValue1 = TransformationHelpers.transformValue(
                             originalValue1,
-                            specialConfig1
+                            specialConfig1,
+                            row1.values()
                     );
 
                     appliedTransformations.add(
@@ -468,7 +469,8 @@ public class ExcelHelpers {
 
                     comparedValue2 = TransformationHelpers.transformValue(
                             originalValue2,
-                            specialConfig2
+                            specialConfig2,
+                            row2.values()
                     );
 
                     appliedTransformations.add(
@@ -526,7 +528,7 @@ public class ExcelHelpers {
 
                 } else if (piiMatched) {
 
-                } else if (!Objects.equals(comparedValue1, comparedValue2) ) {
+                } else if (!areValuesEqual(comparedValue1, comparedValue2) ) {
                     csvRows.add(new String[]{
                             String.valueOf(row1.rowNumber()),
                             String.valueOf(row2.rowNumber()),
@@ -727,11 +729,16 @@ public class ExcelHelpers {
                         "Empty unique columns in File 1 at row " + row.rowNumber()
                 );
             }
+            DataTypes.ExcelRow existingRow =
+                    file1Map.putIfAbsent(id, row);
 
-            if (file1Map.putIfAbsent(id, row) != null) {
+            if (existingRow != null) {
                 throw new IllegalArgumentException(
-                        "Duplicate unique columns '" + id
-                                + "' in File 1 at row " + row.rowNumber()
+                        "Duplicate composite unique key '" + id
+                                + "' in File 1. First occurrence at row "
+                                + existingRow.rowNumber()
+                                + ", duplicate at row "
+                                + row.rowNumber()
                 );
             }
         }
@@ -747,10 +754,16 @@ public class ExcelHelpers {
                 );
             }
 
-            if (file2Map.putIfAbsent(id, row) != null) {
+            DataTypes.ExcelRow existingRow =
+                    file1Map.putIfAbsent(id, row);
+
+            if (existingRow != null) {
                 throw new IllegalArgumentException(
-                        "Duplicate unique columns '" + id
-                                + "' in File 2 at row " + row.rowNumber()
+                        "Duplicate composite unique key '" + id
+                                + "' in File 2. First occurrence at row "
+                                + existingRow.rowNumber()
+                                + ", duplicate at row "
+                                + row.rowNumber()
                 );
             }
         }
@@ -869,5 +882,32 @@ public class ExcelHelpers {
             List<DataTypes.ExcelRow> extraInFile2,
             List<DataTypes.ExcelRow> matchedFile1,
             List<DataTypes.ExcelRow> matchedFile2
-    ) {}
+    ){}
+
+    private static boolean areValuesEqual(
+            String value1,
+            String value2) {
+
+        boolean empty1 = value1 == null || value1.isBlank();
+        boolean empty2 = value2 == null || value2.isBlank();
+
+        if (empty1 && empty2) {
+            return true;
+        }
+
+        if (empty1 || empty2) {
+            return false;
+        }
+
+        if (Helpers.isDate(value1) && Helpers.isDate(value2)) {
+
+            return Helpers.parseDateForComparison(value1)
+                    .equals(Helpers.parseDateForComparison(value2));
+        }
+
+        return Objects.equals(value1, value2);
+    }
+
+
+
 }

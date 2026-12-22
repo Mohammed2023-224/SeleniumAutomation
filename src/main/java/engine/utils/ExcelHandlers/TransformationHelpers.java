@@ -7,92 +7,213 @@ import engine.utils.Helpers;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class TransformationHelpers {
 
-    private static final Pattern TRANSFORMATION_PATTERN =
-            Pattern.compile("([a-zA-Z]+)(?:\\((.*)\\))?");
+    // ============================================================
+    // 1. TRANSFORMATION PARSING
+    // ============================================================
 
     public static List<DataTypes.Transformation> parseTransformations(
             String configuration) {
+
         if (configuration == null || configuration.isBlank()) {
             return List.of();
         }
-        List<DataTypes.Transformation> transformations = new ArrayList<>();
-        for (String transformationText : configuration.split("\\|")) {
+
+        List<DataTypes.Transformation> transformations =
+                new ArrayList<>();
+
+        // Split only at top-level pipes.
+        for (String transformationText :
+                splitTopLevel(configuration, '|')) {
+
             String value = transformationText.trim();
-            Matcher matcher = TRANSFORMATION_PATTERN.matcher(value);
-            if (!matcher.matches()) {
+
+            if (value.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Empty transformation in: " + configuration
+                );
+            }
+
+            transformations.add(parseTransformation(value));
+        }
+
+        return transformations;
+    }
+
+    private static DataTypes.Transformation parseTransformation(
+            String text) {
+
+        String value = text.trim();
+
+        int opening = value.indexOf('(');
+
+        String operation;
+        String argument = null;
+
+        if (opening == -1) {
+
+            operation = value;
+
+        } else {
+
+            if (!value.endsWith(")")) {
                 throw new IllegalArgumentException(
                         "Invalid transformation: " + value
                 );
             }
-            String operation = matcher.group(1)
-                    .trim()
-                    .toLowerCase(Locale.ENGLISH);
-            String argument = matcher.group(2);
-            if (argument != null) {
-                argument = argument.trim();
-            }
-            transformations.add(
-                    new DataTypes.Transformation(operation, argument)
+
+            operation = value.substring(0, opening).trim();
+
+            argument = value.substring(
+                    opening + 1,
+                    value.length() - 1
+            ).trim();
+
+            // Validate nested parentheses.
+            splitTopLevel(argument, ',');
+        }
+
+        // Allow date.format(...) inside conditional transformations.
+        if (!operation.matches("[a-zA-Z]+(\\.[a-zA-Z]+)?")) {
+            throw new IllegalArgumentException(
+                    "Invalid transformation operation: " + operation
             );
         }
-        return transformations;
+
+        return new DataTypes.Transformation(
+                operation.toLowerCase(Locale.ENGLISH),
+                argument
+        );
     }
+
+    /**
+     * Splits a configuration only when the separator is outside
+     * parentheses.
+     *
+     * Example:
+     * when(A=Inactive,setnull)|lowercase
+     *
+     * Returns:
+     * when(A=Inactive,setnull)
+     * lowercase
+     */
+    private static List<String> splitTopLevel(
+            String text,
+            char separator) {
+
+        List<String> parts = new ArrayList<>();
+
+        int depth = 0;
+        int start = 0;
+
+        for (int i = 0; i < text.length(); i++) {
+
+            char current = text.charAt(i);
+
+            if (current == '(') {
+                depth++;
+            } else if (current == ')') {
+                depth--;
+
+                if (depth < 0) {
+                    throw new IllegalArgumentException(
+                            "Unexpected closing parenthesis: " + text
+                    );
+                }
+            } else if (current == separator && depth == 0) {
+
+                parts.add(text.substring(start, i).trim());
+
+                start = i + 1;
+            }
+        }
+
+        if (depth != 0) {
+            throw new IllegalArgumentException(
+                    "Unbalanced parentheses: " + text
+            );
+        }
+
+        parts.add(text.substring(start).trim());
+
+        return parts;
+    }
+
+    // ============================================================
+    // 2. STRING TRANSFORMATIONS
+    // ============================================================
 
     private static String applyStringTransformation(
             String value,
             String operation,
             String argument) {
+
         return switch (operation) {
+
             case "trim" ->
                     value.trim();
+
             case "uppercase" ->
                     value.toUpperCase(Locale.ENGLISH);
+
             case "lowercase" ->
                     value.toLowerCase(Locale.ENGLISH);
+
             case "prefix" ->
                     requireArgument(operation, argument) + value;
+
             case "suffix" ->
                     value + requireArgument(operation, argument);
+
             case "remove" ->
                     value.replace(
                             requireArgument(operation, argument),
                             ""
                     );
+
             case "presence" ->
-                    value == null || value.isBlank()
-                            ? "EMPTY"
-                            : "HAS_VALUE";
+                    value.isBlank() ? "EMPTY" : "HAS_VALUE";
+
             case "replace" -> {
+
                 String[] arguments =
-                        requireArgument(operation, argument).split(",", 2);
+                        requireArgument(operation, argument)
+                                .split(",", 2);
 
                 if (arguments.length != 2) {
                     throw new IllegalArgumentException(
                             "replace requires two arguments: replace(old,new)"
                     );
                 }
+
                 yield value.replace(arguments[0], arguments[1]);
             }
+
             case "removeletters" ->
                     value.replaceAll("[a-zA-Z]", "");
+
             case "removedigits" ->
                     value.replaceAll("\\d", "");
+
             case "removespaces" ->
                     value.replaceAll("\\s+", "");
+
             default ->
                     throw new IllegalArgumentException(
                             "Unsupported STRING operation: " + operation
                     );
         };
     }
+
+    // ============================================================
+    // 3. INTEGER TRANSFORMATIONS
+    // ============================================================
 
     private static String applyIntegerTransformation(
             String value,
@@ -133,24 +254,25 @@ public class TransformationHelpers {
         };
     }
 
+    // ============================================================
+    // 4. DECIMAL TRANSFORMATIONS
+    // ============================================================
+
     private static String applyDecimalTransformation(
             String value,
             String operation,
             String argument) {
 
-        // Handle accounting negative first: (100) -> -100
         if ("accountingnegative".equals(operation)) {
 
             String trimmed = value.trim();
 
-            if (trimmed.startsWith("(")
-                    && trimmed.endsWith(")")) {
+            if (trimmed.startsWith("(") && trimmed.endsWith(")")) {
 
-                String number =
-                        trimmed.substring(
-                                1,
-                                trimmed.length() - 1
-                        ).trim();
+                String number = trimmed.substring(
+                        1,
+                        trimmed.length() - 1
+                ).trim();
 
                 return new BigDecimal(number)
                         .negate()
@@ -158,76 +280,60 @@ public class TransformationHelpers {
                         .toPlainString();
             }
 
-            // Already normal numeric value
             return new BigDecimal(trimmed)
                     .stripTrailingZeros()
                     .toPlainString();
         }
 
-        BigDecimal number =
-                new BigDecimal(value.trim());
+        BigDecimal number = new BigDecimal(value.trim());
 
         return switch (operation) {
 
             case "add" ->
                     number.add(
-                                    new BigDecimal(
-                                            requireArgument(operation, argument)
-                                    )
-                            )
-                            .stripTrailingZeros()
-                            .toPlainString();
+                            new BigDecimal(requireArgument(operation, argument))
+                    ).stripTrailingZeros().toPlainString();
 
             case "subtract" ->
                     number.subtract(
-                                    new BigDecimal(
-                                            requireArgument(operation, argument)
-                                    )
-                            )
-                            .stripTrailingZeros()
-                            .toPlainString();
+                            new BigDecimal(requireArgument(operation, argument))
+                    ).stripTrailingZeros().toPlainString();
 
             case "multiply" ->
                     number.multiply(
-                                    new BigDecimal(
-                                            requireArgument(operation, argument)
-                                    )
-                            )
-                            .stripTrailingZeros()
-                            .toPlainString();
+                            new BigDecimal(requireArgument(operation, argument))
+                    ).stripTrailingZeros().toPlainString();
 
             case "divide" -> {
 
                 BigDecimal divisor =
-                        new BigDecimal(
-                                requireArgument(operation, argument)
-                        );
+                        new BigDecimal(requireArgument(operation, argument));
 
                 yield number.divide(
-                                divisor,
-                                10,
-                                RoundingMode.HALF_UP
-                        )
-                        .stripTrailingZeros()
-                        .toPlainString();
+                        divisor,
+                        10,
+                        RoundingMode.HALF_UP
+                ).stripTrailingZeros().toPlainString();
             }
 
             case "round" ->
                     number.setScale(
-                                    Integer.parseInt(
-                                            requireArgument(operation, argument)
-                                    ),
-                                    RoundingMode.HALF_UP
-                            )
-                            .toPlainString();
+                            Integer.parseInt(
+                                    requireArgument(operation, argument)
+                            ),
+                            RoundingMode.HALF_UP
+                    ).toPlainString();
 
             default ->
                     throw new IllegalArgumentException(
-                            "Unsupported DECIMAL operation: "
-                                    + operation
+                            "Unsupported DECIMAL operation: " + operation
                     );
         };
     }
+
+    // ============================================================
+    // 5. DATE TRANSFORMATIONS
+    // ============================================================
 
     private static String applyDateTransformation(
             String value,
@@ -244,16 +350,36 @@ public class TransformationHelpers {
 
             case "adddays" ->
                     Helpers.parseDateForComparison(value)
-                            .plusDays(Long.parseLong(
-                                    requireArgument(operation, argument)
-                            ))
+                            .plusDays(
+                                    Long.parseLong(
+                                            requireArgument(operation, argument)
+                                    )
+                            )
                             .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+            case "firstdayofmonth" -> {
+
+                DateTimeFormatter inputFormatter =
+                        DateTimeFormatter.ofPattern(
+                                "yy-MMM",
+                                Locale.ENGLISH
+                        );
+
+                YearMonth yearMonth = YearMonth.parse(
+                        value.trim(),
+                        inputFormatter
+                );
+
+                yield yearMonth.atDay(1)
+                        .format(DateTimeFormatter.ISO_LOCAL_DATE);
+            }
 
             case "subtractdays" ->
                     Helpers.parseDateForComparison(value)
-                            .minusDays(Long.parseLong(
-                                    requireArgument(operation, argument)
-                            ))
+                            .minusDays(
+                                    Long.parseLong(
+                                            requireArgument(operation, argument)
+                                    )
+                            )
                             .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 
             default ->
@@ -263,14 +389,20 @@ public class TransformationHelpers {
         };
     }
 
+    // ============================================================
+    // 6. COMMON HELPERS
+    // ============================================================
+
     private static String requireArgument(
             String operation,
             String argument) {
+
         if (argument == null || argument.isBlank()) {
             throw new IllegalArgumentException(
                     "Operation '" + operation + "' requires an argument"
             );
         }
+
         return argument;
     }
 
@@ -283,16 +415,15 @@ public class TransformationHelpers {
 
         if (config.transformations() == null
                 || config.transformations().isEmpty()) {
-
             return config.type().name();
         }
+
         String operations = config.transformations()
                 .stream()
                 .map(transformation -> {
 
                     if (transformation.argument() == null
                             || transformation.argument().isBlank()) {
-
                         return transformation.operation();
                     }
 
@@ -302,12 +433,46 @@ public class TransformationHelpers {
                             + ")";
                 })
                 .collect(Collectors.joining("|"));
+
         return config.type().name() + ":" + operations;
     }
 
+    // ============================================================
+    // 7. MAIN TRANSFORMATION METHOD
+    // ============================================================
+
+    /**
+     * Existing overload retained for compatibility.
+     *
+     * Use the row-aware overload for conditions referencing
+     * another column.
+     */
     public static String transformValue(
             String originalValue,
             DataTypes.SpecialColumnConfig config) {
+
+        return transformValue(
+                originalValue,
+                config,
+                null
+        );
+    }
+
+    /**
+     * Enhanced method supporting:
+     *
+     * - Ordinary transformations
+     * - Conditional transformations
+     * - Cross-column conditions
+     * - Multiple chained transformations
+     * - Date operations inside string columns
+     * - Actual null assignments
+     * - Existing PII transformations
+     */
+    public static String transformValue(
+            String originalValue,
+            DataTypes.SpecialColumnConfig config,
+            Map<String, String> rowValues) {
 
         if (config == null
                 || config.transformations() == null
@@ -315,16 +480,34 @@ public class TransformationHelpers {
 
             return originalValue;
         }
+
         String result = originalValue;
+
         for (DataTypes.Transformation transformation
                 : config.transformations()) {
 
-            String operation =
-                    transformation.operation()
-                            .trim();
+            String operation = transformation.operation()
+                    .trim()
+                    .toLowerCase(Locale.ENGLISH);
 
-            switch (operation.toLowerCase(Locale.ENGLISH)) {
+            switch (operation) {
+
+                case "when" -> {
+
+                    result = applyConditionalTransformation(
+                            result,
+                            transformation.argument(),
+                            config.type(),
+                            rowValues
+                    );
+                }
+
+                case "setnull" -> {
+                    result = null;
+                }
+
                 case "piiplain" -> {
+
                     if (result == null || result.isBlank()) {
                         result = "";
                     } else if (isEncryptedValue(result)) {
@@ -335,18 +518,21 @@ public class TransformationHelpers {
                 }
 
                 case "piiencrypted" -> {
+
                     if (result == null || result.isBlank()) {
                         result = "";
                     } else if (isEncryptedValue(result)) {
                         result = "PII";
-
                     } else {
                         result = "INVALID_PLAIN_TEXT";
                     }
+
                 }
+
 
                 default -> {
 
+                    // Preserve existing null behavior.
                     if (result == null) {
                         return null;
                     }
@@ -363,34 +549,286 @@ public class TransformationHelpers {
         return result;
     }
 
+    // ============================================================
+    // 8. CONDITIONAL TRANSFORMATIONS
+    // ============================================================
+
+    private static String applyConditionalTransformation(
+            String currentValue,
+            String argument,
+            ColumnTypes type,
+            Map<String, String> rowValues) {
+
+        String configuration = requireArgument("when", argument);
+
+        List<String> parts = splitTopLevel(configuration, ',');
+
+        if (parts.size() != 2) {
+            throw new IllegalArgumentException(
+                    "when requires: when(condition,transformation). "
+                            + "Received: " + configuration
+            );
+        }
+
+        String condition = parts.get(0).trim();
+        String transformationText = parts.get(1).trim();
+
+        if (condition.isEmpty() || transformationText.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Condition and transformation cannot be empty: "
+                            + configuration
+            );
+        }
+
+        boolean conditionMatched = evaluateCondition(
+                condition,
+                currentValue,
+                rowValues
+        );
+
+        if (!conditionMatched) {
+            return currentValue;
+        }
+
+        DataTypes.Transformation nestedTransformation =
+                parseTransformation(transformationText);
+
+        return applyConditionalOperation(
+                currentValue,
+                type,
+                nestedTransformation
+        );
+    }
+
+    // ============================================================
+    // 9. CONDITION EVALUATION
+    // ============================================================
+
+    private static boolean evaluateCondition(
+            String condition,
+            String currentValue,
+            Map<String, String> rowValues) {
+
+        // Check whether the current value is a date.
+        if (condition.equalsIgnoreCase("isdate")) {
+
+            return currentValue != null
+                    && !currentValue.isBlank()
+                    && Helpers.isDate(currentValue);
+        }
+
+        // Check whether the current value is empty.
+        if (condition.equalsIgnoreCase("isempty")) {
+
+            return currentValue == null
+                    || currentValue.isBlank();
+        }
+
+        // Check whether the current value is not empty.
+        if (condition.equalsIgnoreCase("isnotempty")) {
+
+            return currentValue != null
+                    && !currentValue.isBlank();
+        }
+
+        // Cross-column condition.
+        // Example: A=Inactive
+        int equalsIndex = condition.indexOf('~');
+
+        if (equalsIndex >= 0) {
+
+            String columnName = condition.substring(
+                    0,
+                    equalsIndex
+            ).trim();
+
+            String expectedValue = condition.substring(
+                    equalsIndex + 1
+            ).trim();
+
+            if (columnName.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Missing column name in condition: " + condition
+                );
+            }
+
+            if (rowValues == null) {
+                throw new IllegalArgumentException(
+                        "Row values are required for condition: "
+                                + condition
+                );
+            }
+
+            String actualValue = getColumnValue(
+                    rowValues,
+                    columnName
+            );
+
+            return Objects.equals(
+                    actualValue == null ? null : actualValue.trim(),
+                    expectedValue
+            );
+        }
+
+        // Same-column condition.
+        // Example: when(TBD,setnull)
+        return Objects.equals(
+                currentValue == null ? null : currentValue.trim(),
+                condition
+        );
+    }
+
+    // ============================================================
+    // 10. CROSS-COLUMN VALUE LOOKUP
+    // ============================================================
+
+    private static String getColumnValue(
+            Map<String, String> rowValues,
+            String columnName) {
+
+        // First try exact header matching.
+        if (rowValues.containsKey(columnName)) {
+            return rowValues.get(columnName);
+        }
+
+        // Then try case-insensitive matching.
+        String matchedHeader = null;
+
+        for (String header : rowValues.keySet()) {
+
+            if (header != null
+                    && header.equalsIgnoreCase(columnName)) {
+
+                if (matchedHeader != null) {
+                    throw new IllegalArgumentException(
+                            "Ambiguous column reference: " + columnName
+                    );
+                }
+
+                matchedHeader = header;
+            }
+        }
+
+        if (matchedHeader != null) {
+            return rowValues.get(matchedHeader);
+        }
+
+        throw new IllegalArgumentException(
+                "Column '" + columnName
+                        + "' was not found for conditional transformation. "
+                        + "Available columns: " + rowValues.keySet()
+        );
+    }
+
+    // ============================================================
+    // 11. EXECUTE CONDITIONAL OPERATION
+    // ============================================================
+
+    private static String applyConditionalOperation(
+            String value,
+            ColumnTypes type,
+            DataTypes.Transformation transformation) {
+
+        String operation = transformation.operation()
+                .trim()
+                .toLowerCase(Locale.ENGLISH);
+
+        String argument = transformation.argument();
+
+        // Explicit null assignment
+        if (operation.equals("setnull")) {
+            return null;
+        }
+
+        // Preserve null and blank values
+        if (value == null || value.isBlank()) {
+            return value;
+        }
+
+        ColumnTypes operationType = type;
+        String actualOperation = operation;
+
+        // Support explicitly typed transformations
+        int dotIndex = operation.indexOf('.');
+
+        if (dotIndex >= 0) {
+
+            String typeName = operation.substring(0, dotIndex);
+            actualOperation = operation.substring(dotIndex + 1);
+
+            operationType = switch (typeName) {
+
+                case "string" ->
+                        ColumnTypes.STRING;
+
+                case "integer" ->
+                        ColumnTypes.INTEGER;
+
+                case "decimal" ->
+                        ColumnTypes.DECIMAL;
+
+                case "date" ->
+                        ColumnTypes.DATE;
+
+                default ->
+                        throw new IllegalArgumentException(
+                                "Unsupported transformation type: "
+                                        + typeName
+                        );
+            };
+        }
+
+        // Execute the transformation using its resolved type
+        return applyTransformation(
+                value,
+                operationType,
+                new DataTypes.Transformation(
+                        actualOperation,
+                        argument
+                )
+        );
+    }
+
+    // ============================================================
+    // 12. EXISTING TRANSFORMATION DISPATCHER
+    // ============================================================
+
     public static String applyTransformation(
             String value,
             ColumnTypes type,
             DataTypes.Transformation transformation) {
+
         String operation = transformation.operation()
                 .trim()
                 .toLowerCase(Locale.ENGLISH);
+
         String argument = transformation.argument();
+
         try {
+
             return switch (type) {
+
                 case STRING ->
                         applyStringTransformation(
                                 value,
                                 operation,
                                 argument
                         );
+
                 case INTEGER ->
                         applyIntegerTransformation(
                                 value,
                                 operation,
                                 argument
                         );
+
                 case DECIMAL ->
                         applyDecimalTransformation(
                                 value,
                                 operation,
                                 argument
                         );
+
                 case DATE ->
                         applyDateTransformation(
                                 value,
@@ -398,7 +836,9 @@ public class TransformationHelpers {
                                 argument
                         );
             };
+
         } catch (RuntimeException e) {
+
             throw new IllegalArgumentException(
                     "Failed to transform value '"
                             + value
@@ -414,18 +854,26 @@ public class TransformationHelpers {
         }
     }
 
+    // ============================================================
+    // 13. EXISTING PII VALIDATION
+    // ============================================================
+
     private static boolean isEncryptedValue(String value) {
-            if (value == null || value.isBlank()) {
-                return false;
-            }
-            try {
-                byte[] decoded = Base64.getDecoder().decode(value.trim());
-                return decoded.length >= 8;
 
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
+        if (value == null || value.isBlank()) {
+            return false;
+        }
 
+        try {
+
+            byte[] decoded =
+                    Base64.getDecoder().decode(value.trim());
+
+            return decoded.length >= 8;
+
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     public static boolean isPiiMatch(
@@ -446,31 +894,28 @@ public class TransformationHelpers {
         boolean file2Empty =
                 originalValue2 == null || originalValue2.isBlank();
 
-        // No PII configuration
         if (!file1Encrypted && !file2Encrypted) {
             return false;
         }
 
-        // Both empty
         if (file1Empty && file2Empty) {
             return true;
         }
 
-        // Validate File 1 if configured as encrypted
         if (file1Encrypted && !file1Empty) {
+
             if (!isEncryptedValue(originalValue1)) {
                 return false;
             }
         }
 
-        // Validate File 2 if configured as encrypted
         if (file2Encrypted && !file2Empty) {
+
             if (!isEncryptedValue(originalValue2)) {
                 return false;
             }
         }
 
-        // An encrypted value must exist when only one side is populated
         if (file1Empty && !file2Empty) {
             return file2Encrypted;
         }
@@ -486,8 +931,7 @@ public class TransformationHelpers {
             DataTypes.SpecialColumnConfig config,
             String operation) {
 
-        if (config == null
-                || config.transformations() == null) {
+        if (config == null || config.transformations() == null) {
             return false;
         }
 
@@ -499,12 +943,18 @@ public class TransformationHelpers {
                 );
     }
 
+    // Retained for compatibility with your original class.
     private static boolean isPossiblyEncrypted(String value) {
+
         if (value == null || value.isBlank()) {
             return false;
         }
+
         try {
-            byte[] decoded = Base64.getDecoder().decode(value.trim());
+
+            byte[] decoded =
+                    Base64.getDecoder().decode(value.trim());
+
             return decoded.length >= 8;
 
         } catch (IllegalArgumentException e) {
