@@ -7,6 +7,7 @@ import engine.utils.Helpers;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -358,16 +359,40 @@ public class TransformationHelpers {
                             .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
             case "firstdayofmonth" -> {
 
-                DateTimeFormatter inputFormatter =
-                        DateTimeFormatter.ofPattern(
-                                "yy-MMM",
-                                Locale.ENGLISH
-                        );
+                String dateValue = value.trim();
 
-                YearMonth yearMonth = YearMonth.parse(
-                        value.trim(),
-                        inputFormatter
-                );
+                YearMonth yearMonth;
+
+                if (dateValue.matches("\\d{2}-[A-Za-z]{3}")) {
+
+                    // Example: 25-May -> May 2025
+                    DateTimeFormatter formatter =
+                            DateTimeFormatter.ofPattern(
+                                    "yy-MMM",
+                                    Locale.ENGLISH
+                            );
+
+                    yearMonth = YearMonth.parse(
+                            dateValue,
+                            formatter
+                    );
+
+                } else {
+
+                    // Example: 5/1/25 -> May 1, 2025
+                    DateTimeFormatter formatter =
+                            DateTimeFormatter.ofPattern(
+                                    "M/d/uu",
+                                    Locale.ENGLISH
+                            );
+
+                    LocalDate date = LocalDate.parse(
+                            dateValue,
+                            formatter
+                    );
+
+                    yearMonth = YearMonth.from(date);
+                }
 
                 yield yearMonth.atDay(1)
                         .format(DateTimeFormatter.ISO_LOCAL_DATE);

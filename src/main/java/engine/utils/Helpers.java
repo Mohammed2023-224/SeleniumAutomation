@@ -127,7 +127,10 @@ public class Helpers {
                             "d MMM uuuu",
                             Locale.ENGLISH
                     ),
-
+                    DateTimeFormatter.ofPattern(
+                            "uu-MMM",
+                            Locale.ENGLISH
+                    ),
                     // Other unambiguous formats
                     DateTimeFormatter.ofPattern(
                             "uuuu/MM/dd",

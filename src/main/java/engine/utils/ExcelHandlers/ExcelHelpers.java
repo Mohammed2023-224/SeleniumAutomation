@@ -393,9 +393,9 @@ public class ExcelHelpers {
 
         for (String columnConfig : columns) {
 
-            String[] parts = columnConfig.trim().split(":", -1);
+            String[] parts = columnConfig.trim().split(":", 3);
 
-            if (parts.length > 2) {
+            if (parts.length > 3) {
                 throw new IllegalArgumentException(
                         "Invalid unique column configuration: " + columnConfig
                 );
@@ -403,18 +403,9 @@ public class ExcelHelpers {
 
             String column = parts[0].trim();
 
-            boolean isDate = parts.length == 2
-                    && parts[1].trim().equalsIgnoreCase("date");
-
             if (column.isEmpty()) {
                 throw new IllegalArgumentException(
-                        "Empty column name in unique columns configuration "
-                );
-            }
-
-            if (parts.length == 2 && !isDate) {
-                throw new IllegalArgumentException(
-                        "Unsupported unique column type: " + parts[1]
+                        "Empty column name in unique columns configuration"
                 );
             }
 
@@ -426,9 +417,45 @@ public class ExcelHelpers {
                                 + column + "' at row " + row.rowNumber()
                 );
             }
-            value = normalizeCompositeKeyValue(value, isDate);
+
+            // Apply transformation when configured
+            if (parts.length == 3) {
+
+                String type = parts[1].trim();
+                String transformation = parts[2].trim();
+
+                DataTypes.SpecialColumnConfig specialConfig =
+                        new DataTypes.SpecialColumnConfig(
+                                column,
+                                defineSortingClassesByString(type),
+                                TransformationHelpers.parseTransformations(
+                                        transformation
+                                )
+                        );
+
+                value = TransformationHelpers.transformValue(
+                        value,
+                        specialConfig,
+                        row.values()
+                );
+
+            } else if (parts.length == 2) {
+
+                // Preserve existing :date behavior
+                if (parts[1].trim().equalsIgnoreCase("date")) {
+                    value = Helpers.formatDates("yyyy-MM-dd", value);
+                } else {
+                    throw new IllegalArgumentException(
+                            "Unsupported unique column type: " + parts[1]
+                    );
+                }
+            }
+
+            value = normalizeCompositeKeyValue(value, false);
+
             keyParts.add(value);
         }
+
         return String.join(" ", keyParts);
     }
 
@@ -596,35 +623,42 @@ public class ExcelHelpers {
                     sourceUniqueColumn,
                     targetUniqueColumn
             );
-            System.out.println("Matched source: " + result.matchedSource().size());
-            System.out.println("Matched target: " + result.matchedTarget().size());
 
-            System.out.println("Extra source: " + result.extraInSource().size());
-            System.out.println("Extra target: " + result.extraInTarget().size());
 
-            // Extra records in source
-            if (!result.extraInSource().isEmpty()) {
+// Extra records in source
+            for (DataTypes.ExcelRow row : result.extraInSource()) {
 
                 csvRows.add(new String[]{
-                        result.extraInSource().stream()
-                                .map(row -> buildCompositeKey(row, sourceUniqueColumn))
-                                .collect(Collectors.joining(", ")),
-                        "", "", "", "", "", "", "", "", "",
+                        String.valueOf(row.rowNumber()),
+                        "",
+                        "",
+                        buildCompositeKey(row, sourceUniqueColumn),
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
                         "Extra record using unique columns in source"
                 });
 
                 hasDifferences = true;
             }
 
-            // Extra records in target
-            if (!result.extraInTarget().isEmpty()) {
+// Extra records in target
+            for (DataTypes.ExcelRow row : result.extraInTarget()) {
 
                 csvRows.add(new String[]{
                         "",
-                        result.extraInTarget().stream()
-                                .map(row -> buildCompositeKey(row, targetUniqueColumn))
-                                .collect(Collectors.joining(", ")),
-                        "", "", "", "", "", "", "", "", "",
+                        String.valueOf(row.rowNumber()),
+                        "",
+                        "",
+                        buildCompositeKey(row, targetUniqueColumn),
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
                         "Extra record using unique columns in target"
                 });
 
