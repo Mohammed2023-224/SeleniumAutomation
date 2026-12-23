@@ -156,63 +156,63 @@ public class ExcelHelpers {
         Map<String, Object> configFile =
                 PropertyLoader.loadAsMap(configurationFile);
         // Get List for both special columns
-        List<DataTypes.SpecialColumnConfig> file1SpecialColumns =
+        List<DataTypes.SpecialColumnConfig> sourceSpecialColumns =
                 parseSpecialColumns(
-                        (String) configFile.get("file1SpecialColumns")
+                        (String) configFile.get("sourceSpecialColumns")
                 );
-        List<DataTypes.SpecialColumnConfig> file2SpecialColumns =
+        List<DataTypes.SpecialColumnConfig> targetSpecialColumns =
                 parseSpecialColumns(
-                        (String) configFile.get("file2SpecialColumns")
+                        (String) configFile.get("targetSpecialColumns")
                 );
         // Convert lists into a map containing
-        Map<String, DataTypes.SpecialColumnConfig> file1SpecialColumnMap =
-                createSpecialColumnMap(file1SpecialColumns);
+        Map<String, DataTypes.SpecialColumnConfig> sourceSpecialColumnMap =
+                createSpecialColumnMap(sourceSpecialColumns);
 
-        Map<String, DataTypes.SpecialColumnConfig> file2SpecialColumnMap =
-                createSpecialColumnMap(file2SpecialColumns);
+        Map<String, DataTypes.SpecialColumnConfig> targetSpecialColumnMap =
+                createSpecialColumnMap(targetSpecialColumns);
 
         //reporting variables
         int countOfMismatchValues=0;
         int countOfMatchedAfterTransformation=0;
         int countOfPIIData=0;
         int countOfBothEmpty=0;
-        int countOfSheet1=0;
-        int countOfSheet2=0;
+        int countOfSourceSheet=0;
+        int countOfTargetSheet=0;
         int countOfMatched=0;
 
 
 
         // Read File 1 (Excel or CSV)
-        List<DataTypes.ExcelRow> file1Rows = readFile(
+        List<DataTypes.ExcelRow> sourceRows = readFile(
                 (String) configFile.get("firstFile"),
-                (String) configFile.get("file1Sheet")
+                (String) configFile.get("sourceSheet")
         );
 
 // Read File 2 (Excel or CSV)
-        List<DataTypes.ExcelRow> file2Rows = readFile(
+        List<DataTypes.ExcelRow> targetRows = readFile(
                 (String) configFile.get("secondFile"),
-                (String) configFile.get("file2Sheet")
+                (String) configFile.get("targetSheet")
         );
 
 // Sort File 1
         List<DataTypes.ExcelRow> sorted1 = sortRows(
-                file1Rows,
+                sourceRows,
                 parseSortingValues(
-                        (String) configFile.get("file1Sorting")
+                        (String) configFile.get("sourceSorting")
                 ).toArray(DataTypes.SortConfig[]::new)
         );
 
 // Sort File 2
         List<DataTypes.ExcelRow> sorted2 = sortRows(
-                file2Rows,
+                targetRows,
                 parseSortingValues(
-                        (String) configFile.get("file2Sorting")
+                        (String) configFile.get("targetSorting")
                 ).toArray(DataTypes.SortConfig[]::new)
         );
-        String file1UniqueColumn =
-                (String) configFile.get("file1UniqueColumn");
-        String file2UniqueColumn =
-                (String) configFile.get("file2UniqueColumn");
+        String sourceUniqueColumn =
+                (String) configFile.get("sourceUniqueColumn");
+        String targetUniqueColumn =
+                (String) configFile.get("targetUniqueColumn");
 
         // Prepare the header for the CSV file
         List<String[]> csvRows = new ArrayList<>();
@@ -220,65 +220,65 @@ public class ExcelHelpers {
                 configFile.get("firstFile") + " Excel Row",
                 configFile.get("secondFile") + " Excel Row",
                 "Column",
-                "Unique columns "+file1UniqueColumn +" in file "+configFile.get("file1Sheet") ,
-                "Unique column Name "+file2UniqueColumn +" in file "+configFile.get("file2Sheet"),
-                configFile.get("file1Sheet") + " Original Value",
-                configFile.get("file1Sheet") + " Compared Value",
-                configFile.get("file2Sheet") + " Original Value",
-                configFile.get("file2Sheet") + " Compared Value",
+                "Unique columns "+sourceUniqueColumn +" in file "+configFile.get("sourceSheet") ,
+                "Unique column Name "+targetUniqueColumn +" in file "+configFile.get("targetSheet"),
+                configFile.get("sourceSheet") + " Original Value",
+                configFile.get("sourceSheet") + " Compared Value",
+                configFile.get("targetSheet") + " Original Value",
+                configFile.get("targetSheet") + " Compared Value",
                 "Transformation",
                 "Mismatch Type"
         });
 
         boolean hasDifferences = false;
-        if (file1UniqueColumn != null &&
-                !file1UniqueColumn.isBlank() &&
-                file2UniqueColumn != null &&
-                !file2UniqueColumn.isBlank()) {
+        if (sourceUniqueColumn != null &&
+                !sourceUniqueColumn.isBlank() &&
+                targetUniqueColumn != null &&
+                !targetUniqueColumn.isBlank()) {
 
             RowExistenceResult result = validateRowExistence(
                     sorted1,
                     sorted2,
-                    file1UniqueColumn,
-                    file2UniqueColumn
+                    sourceUniqueColumn,
+                    targetUniqueColumn
             );
 
 
 // Extra records in File 1
-            if (!result.extraInFile1().isEmpty()) {
+            if (!result.extraInSource().isEmpty()) {
 
                 csvRows.add(new String[]{
-                        result.extraInFile1().stream()
-                                .map(row -> buildCompositeKey(row, file1UniqueColumn))
+                        result.extraInSource().stream()
+                                .map(row -> buildCompositeKey(row, sourceUniqueColumn))
                                 .collect(Collectors.joining(", ")),
                         "", "", "", "", "", "", "",
-                        "Extra record using unique columns in file1"
+                        "Extra record using unique columns in source"
                 });
                 hasDifferences = true;
 
             }
 
 // Extra records in File 2
-            if (!result.extraInFile2().isEmpty()) {
+            if (!result.extraInTarget().isEmpty()) {
 
                 csvRows.add(new String[]{
-                        result.extraInFile2().stream()
-                                .map(row -> buildCompositeKey(row, file2UniqueColumn))
+                        result.extraInTarget().stream()
+                                .map(row -> buildCompositeKey(row, targetUniqueColumn))
                                 .collect(Collectors.joining(", ")),
                         "", "", "", "", "", "", "",
-                        "Extra record using unique columns  in file2"
+                        "Extra record using unique columns  in target"
                 });
                 hasDifferences = true;
             }
 
-            sorted1 = result.matchedFile1();
-            sorted2 = result.matchedFile2();
+            sorted1 = result.matchedSource();
+            sorted2 = result.matchedTarget();
         }
 
         // Check for number of records
         int maxRows = Math.max(sorted1.size(), sorted2.size());
-        countOfSheet1=sorted1.size();
-        countOfSheet2=sorted2.size();
+        countOfSourceSheet=sorted1.size();
+        countOfTargetSheet=sorted2.size();
 
         // Validation check if files are empty
         if (sorted1.isEmpty() && sorted2.isEmpty()) {
@@ -314,29 +314,29 @@ public class ExcelHelpers {
                         ));
 
         // Get extra columns in every sheet
-        List<String> missingColumnsFromSheet2 =
+        List<String> missingColumnsFromTargetSheet =
                 headers1.keySet()
                         .stream()
                         .filter(column -> !headers2.containsKey(column))
                         .toList();
 
-        List<String> missingColumnsFromSheet1 =
+        List<String> missingColumnsFromSourceSheet =
                 headers2.keySet()
                         .stream()
                         .filter(column -> !headers1.containsKey(column))
                         .toList();
 
         // check missing columns in both sheets and report them
-        if (!missingColumnsFromSheet1.isEmpty()) {
+        if (!missingColumnsFromSourceSheet.isEmpty()) {
             Loggers.logWarn(
-                    missingColumnsFromSheet1
+                    missingColumnsFromSourceSheet
                             + " are extra columns in the second file "
                             + "that do not exist in the first file"
             );
             csvRows.add(new String[]{
                     "",
                     "",
-                    missingColumnsFromSheet1.toString(),
+                    missingColumnsFromSourceSheet.toString(),
                     "",
                     "",
                     "",
@@ -349,16 +349,16 @@ public class ExcelHelpers {
             hasDifferences = true;
         }
 
-        if (!missingColumnsFromSheet2.isEmpty()) {
+        if (!missingColumnsFromTargetSheet.isEmpty()) {
             Loggers.logWarn(
-                    missingColumnsFromSheet2
+                    missingColumnsFromTargetSheet
                             + " are extra columns in the first file "
                             + "that do not exist in the second file"
             );
             csvRows.add(new String[]{
                     "",
                     "",
-                    missingColumnsFromSheet2.toString(),
+                    missingColumnsFromTargetSheet.toString(),
                     "",
                     "",
                     "",
@@ -373,8 +373,8 @@ public class ExcelHelpers {
 
         // Keep only common columns. and create the common columns
         Set<String> columns = new TreeSet<>();
-        headers1.keySet().removeAll(missingColumnsFromSheet2);
-        headers2.keySet().removeAll(missingColumnsFromSheet1);
+        headers1.keySet().removeAll(missingColumnsFromTargetSheet);
+        headers2.keySet().removeAll(missingColumnsFromSourceSheet);
         columns.addAll(headers1.keySet());
         columns.addAll(headers2.keySet());
 
@@ -443,9 +443,9 @@ public class ExcelHelpers {
 
                 // create special configs
                 DataTypes.SpecialColumnConfig specialConfig1 =
-                        file1SpecialColumnMap.get(column);
+                        sourceSpecialColumnMap.get(column);
                 DataTypes.SpecialColumnConfig specialConfig2 =
-                        file2SpecialColumnMap.get(column);
+                        targetSpecialColumnMap.get(column);
 
                 List<String> appliedTransformations = new ArrayList<>();
                 if (specialConfig1 != null) {
@@ -533,12 +533,12 @@ public class ExcelHelpers {
                             String.valueOf(row1.rowNumber()),
                             String.valueOf(row2.rowNumber()),
                             column,
-                            file1UniqueColumn == null || file1UniqueColumn.isBlank()
+                            sourceUniqueColumn == null || sourceUniqueColumn.isBlank()
                                     ? ""
-                                    : buildCompositeKey(row1, file1UniqueColumn),
-                            file2UniqueColumn == null || file2UniqueColumn.isBlank()
+                                    : buildCompositeKey(row1, sourceUniqueColumn),
+                            targetUniqueColumn == null || targetUniqueColumn.isBlank()
                                     ? ""
-                                    : buildCompositeKey(row2, file2UniqueColumn),
+                                    : buildCompositeKey(row2, targetUniqueColumn),
                             safeValue(originalValue1),
                             safeValue(comparedValue1),
                             safeValue(originalValue2),
@@ -711,97 +711,94 @@ public class ExcelHelpers {
     }
 
     private static RowExistenceResult validateRowExistence(
-            List<DataTypes.ExcelRow> file1Rows,
-            List<DataTypes.ExcelRow> file2Rows,
-            String file1UniqueColumns,
-            String file2UniqueColumns) {
+            List<DataTypes.ExcelRow> sourceRows,
+            List<DataTypes.ExcelRow> targetRows,
+            String sourceUniqueColumns,
+            String targetUniqueColumns) {
 
-        Map<String, DataTypes.ExcelRow> file1Map = new LinkedHashMap<>();
-        Map<String, DataTypes.ExcelRow> file2Map = new LinkedHashMap<>();
+        Map<String, DataTypes.ExcelRow> sourceMap = new LinkedHashMap<>();
+        Map<String, DataTypes.ExcelRow> targetMap = new LinkedHashMap<>();
+        boolean sourceDuplicateFlag=false;
+        boolean TargetDuplicateFlag=false;
+        Map<Object, Object> sourceDuplicates = new LinkedHashMap<>();
+        Map<Object, Object> TargetDuplicates = new LinkedHashMap<>();
+
 
         // Build File 1 lookup
-        for (DataTypes.ExcelRow row : file1Rows) {
-
-            String id = buildCompositeKey(row, file1UniqueColumns);
-
+        for (DataTypes.ExcelRow row : sourceRows) {
+            String id = buildCompositeKey(row, sourceUniqueColumns);
             if (id.isBlank()) {
                 throw new IllegalArgumentException(
                         "Empty unique columns in File 1 at row " + row.rowNumber()
                 );
             }
             DataTypes.ExcelRow existingRow =
-                    file1Map.putIfAbsent(id, row);
-
+                    sourceMap.putIfAbsent(id, row);
             if (existingRow != null) {
-                throw new IllegalArgumentException(
-                        "Duplicate composite unique key '" + id
-                                + "' in File 1. First occurrence at row "
-                                + existingRow.rowNumber()
-                                + ", duplicate at row "
-                                + row.rowNumber()
-                );
+                sourceDuplicates.put(row.rowNumber(),existingRow.rowNumber());
+                sourceDuplicateFlag =true;
             }
         }
 
+
         // Build File 2 lookup
-        for (DataTypes.ExcelRow row : file2Rows) {
-
-            String id = buildCompositeKey(row, file2UniqueColumns);
-
+        for (DataTypes.ExcelRow row : targetRows) {
+            String id = buildCompositeKey(row, targetUniqueColumns);
             if (id.isBlank()) {
                 throw new IllegalArgumentException(
                         "Empty unique columns in File 2 at row " + row.rowNumber()
                 );
             }
-
             DataTypes.ExcelRow existingRow =
-                    file1Map.putIfAbsent(id, row);
-
+                    sourceMap.putIfAbsent(id, row);
             if (existingRow != null) {
-                throw new IllegalArgumentException(
-                        "Duplicate composite unique key '" + id
-                                + "' in File 2. First occurrence at row "
-                                + existingRow.rowNumber()
-                                + ", duplicate at row "
-                                + row.rowNumber()
-                );
+                TargetDuplicates.put(row.rowNumber(),existingRow.rowNumber());
+                TargetDuplicateFlag =true;
             }
         }
+        String sourceDuplicatesLog="";
+        String TargetDuplicatesLog="";
 
-        List<DataTypes.ExcelRow> extraInFile1 = new ArrayList<>();
-        List<DataTypes.ExcelRow> extraInFile2 = new ArrayList<>();
-
-        List<DataTypes.ExcelRow> matchedFile1 = new ArrayList<>();
-        List<DataTypes.ExcelRow> matchedFile2 = new ArrayList<>();
+        if(sourceDuplicateFlag ||TargetDuplicateFlag  ){
+            sourceDuplicatesLog=sourceDuplicates.isEmpty()?" found No duplicates for source file":
+                    "Duplicate records found in source using the unique columns : "+sourceUniqueColumns+" the duplicates records are"+ sourceDuplicates;
+            TargetDuplicatesLog=TargetDuplicates.isEmpty()?" found No duplicates for Target file":
+                    "Duplicate records found in Target using the unique columns : " + targetUniqueColumns + " the duplicates records are" + TargetDuplicates;
+            throw new IllegalArgumentException(sourceDuplicatesLog +"\n"+ TargetDuplicatesLog);
+        }
+        List<DataTypes.ExcelRow> extraInSource = new ArrayList<>();
+        List<DataTypes.ExcelRow> extraInTarget = new ArrayList<>();
+        List<DataTypes.ExcelRow> matchedSource = new ArrayList<>();
+        List<DataTypes.ExcelRow> matchedTarget = new ArrayList<>();
 
         // Check File 1 against File 2
-        for (Map.Entry<String, DataTypes.ExcelRow> entry : file1Map.entrySet()) {
+        for (Map.Entry<String, DataTypes.ExcelRow> entry : sourceMap.entrySet()) {
 
             String id = entry.getKey();
 
-            DataTypes.ExcelRow file2Row = file2Map.get(id);
+            DataTypes.ExcelRow targetRow = targetMap.get(id);
 
-            if (file2Row == null) {
-                extraInFile1.add(entry.getValue());
+            if (targetRow == null) {
+                extraInSource.add(entry.getValue());
             } else {
-                matchedFile1.add(entry.getValue());
-                matchedFile2.add(file2Row);
+                matchedSource.add(entry.getValue());
+                matchedTarget.add(targetRow);
             }
         }
 
         // Check File 2 against File 1
-        for (Map.Entry<String, DataTypes.ExcelRow> entry : file2Map.entrySet()) {
+        for (Map.Entry<String, DataTypes.ExcelRow> entry : targetMap.entrySet()) {
 
-            if (!file1Map.containsKey(entry.getKey())) {
-                extraInFile2.add(entry.getValue());
+            if (!sourceMap.containsKey(entry.getKey())) {
+                extraInTarget.add(entry.getValue());
             }
         }
 
         return new RowExistenceResult(
-                extraInFile1,
-                extraInFile2,
-                matchedFile1,
-                matchedFile2
+                extraInSource,
+                extraInTarget,
+                matchedSource,
+                matchedTarget
         );
     }
 
@@ -878,10 +875,10 @@ public class ExcelHelpers {
     }
 
     record RowExistenceResult(
-            List<DataTypes.ExcelRow> extraInFile1,
-            List<DataTypes.ExcelRow> extraInFile2,
-            List<DataTypes.ExcelRow> matchedFile1,
-            List<DataTypes.ExcelRow> matchedFile2
+            List<DataTypes.ExcelRow> extraInSource,
+            List<DataTypes.ExcelRow> extraInTarget,
+            List<DataTypes.ExcelRow> matchedSource,
+            List<DataTypes.ExcelRow> matchedTarget
     ){}
 
     private static boolean areValuesEqual(
