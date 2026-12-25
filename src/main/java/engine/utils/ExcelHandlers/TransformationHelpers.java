@@ -210,7 +210,7 @@ public class TransformationHelpers {
                 yield result;
             }
 
-            case "fixencoding" ->  fixEncoding(value);
+            case "fixencoding" ->  EncodingNormalizer.normalize(value).value();
 
             case "removeletters" ->
                     value.replaceAll("[a-zA-Z]", "");
@@ -2027,4 +2027,25 @@ public class TransformationHelpers {
         return transformedValue;
     }
 
+    private static final Map<String, String> ENCODING_REPLACEMENTS =
+            createEncodingReplacements();
+
+    private static Map<String, String> createEncodingReplacements() {
+
+        Map<String, String> replacements = new LinkedHashMap<>();
+
+        // Add ALL your existing encoding replacements here.
+        replacements.put("â€¢", "•");
+        replacements.put("â€œ", "“");
+        replacements.put("â€\u009D", "”");
+        replacements.put("â€˜", "‘");
+        replacements.put("â€™", "’");
+        replacements.put("â€“", "–");
+        replacements.put("â€”", "—");
+        replacements.put("â‚¬", "€");
+        replacements.put("Â\u00A0", " ");
+        replacements.put("\u00A0", " ");
+
+        return Collections.unmodifiableMap(replacements);
+    }
 }

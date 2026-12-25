@@ -3,42 +3,74 @@ package engine.utils.ExcelHandlers;
 import java.util.*;
 
 public class EncodingFixTracker {
-        public record EncodingFix(
-                String file,
-                int rowNumber,
-                String column,
-                String originalValue,
-                String correctedValue
-        ) {}
+    public record EncodingFix(
+            String file,
+            int rowNumber,
+            String column,
+            String originalValue,
+            String correctedValue,
+            Map<String, Integer> occurrences
+    ) {}
 
         private final Map<String, EncodingFix> fixes =
                 new LinkedHashMap<>();
 
-        public void record(
-                String file,
-                int rowNumber,
-                String column,
-                String originalValue,
-                String correctedValue) {
+    public void record(
+            String file,
+            int rowNumber,
+            String column,
+            String originalValue,
+            String correctedValue) {
 
-            if (Objects.equals(originalValue, correctedValue)) {
-                return;
-            }
-
-            String key = file + "\u0000"
-                    + rowNumber + "\u0000" + column;
-
-            fixes.putIfAbsent(
-                    key,
-                    new EncodingFix(
-                            file,
-                            rowNumber,
-                            column,
-                            originalValue,
-                            correctedValue
-                    )
-            );
+        if (Objects.equals(originalValue, correctedValue)) {
+            return;
         }
+
+        EncodingNormalizer.NormalizationResult normalization =
+                EncodingNormalizer.normalize(originalValue);
+
+        String key = file + "\u0000"
+                + rowNumber + "\u0000" + column;
+
+        fixes.putIfAbsent(
+                key,
+                new EncodingFix(
+                        file,
+                        rowNumber,
+                        column,
+                        originalValue,
+                        correctedValue,
+                        normalization.occurrences()
+                )
+        );
+    }
+
+    public long getOccurrences(
+            String file,
+            String corruptedSequence) {
+
+        return fixes.values()
+                .stream()
+                .filter(fix -> fix.file().equals(file))
+                .mapToLong(fix ->
+                        fix.occurrences().getOrDefault(
+                                corruptedSequence,
+                                0
+                        )
+                )
+                .sum();
+    }
+
+    public long getTotalOccurrences() {
+
+        return fixes.values()
+                .stream()
+                .flatMap(fix ->
+                        fix.occurrences().values().stream()
+                )
+                .mapToLong(Integer::longValue)
+                .sum();
+    }
 
         public List<EncodingFix> getFixes() {
             return new ArrayList<>(fixes.values());

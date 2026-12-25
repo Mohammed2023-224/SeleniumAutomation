@@ -970,7 +970,10 @@ public class ExcelHelpers {
         encodingCharacters.put("Â", "Encoding marker");
         if (encodingTracker.hasFixes()) {
 
-            // Summary row
+            // ========================================================
+            // SUMMARY
+            // ========================================================
+
             csvRows.add(new String[]{
                     "",
                     "",
@@ -979,35 +982,38 @@ public class ExcelHelpers {
                     "",
                     "",
                     "",
-                    "Source file rows modified: "+String.valueOf(
+                    "Total source row count= "+String.valueOf(
                             encodingTracker.getModifiedRows("Source")
                     ),
-                    "Target file rows modified: "+String.valueOf(
+                    "Total target row count= "+String.valueOf(
                             encodingTracker.getModifiedRows("Target")
                     ),
-                    "Total cells modified in both files: "+String.valueOf(
+                    "Total cells count= "+String.valueOf(
                             encodingTracker.getTotalModifiedCells()
                     ),
                     "Encoding Fix Summary"
             });
 
-            // Character occurrence rows
-            for (Map.Entry<String, String> entry
-                    : encodingCharacters.entrySet()) {
+            // ========================================================
+            // OCCURRENCES PER ENCODING REPLACEMENT
+            // ========================================================
 
-                String character = entry.getKey();
-                String description = entry.getValue();
+            for (Map.Entry<String, String> entry
+                    : EncodingNormalizer.getReplacements().entrySet()) {
+
+                String corrupted = entry.getKey();
+                String corrected = entry.getValue();
 
                 long sourceCount =
-                        encodingTracker.countOccurrences(
+                        encodingTracker.getOccurrences(
                                 "Source",
-                                character
+                                corrupted
                         );
 
                 long targetCount =
-                        encodingTracker.countOccurrences(
+                        encodingTracker.getOccurrences(
                                 "Target",
-                                character
+                                corrupted
                         );
 
                 if (sourceCount == 0 && targetCount == 0) {
@@ -1017,17 +1023,37 @@ public class ExcelHelpers {
                 csvRows.add(new String[]{
                         "",
                         "",
-                        description + " (" + character + ")",
+                        corrupted + " -> " + corrected,
                         "",
                         "",
                         "",
                         "",
-                        "Count in source= "+String.valueOf(sourceCount),
-                        "Count in target= "+String.valueOf(targetCount),
-                        "Total count= "+String.valueOf(sourceCount + targetCount),
-                        "Encoding Character Occurrences"
+                        "Total source occurences= "+String.valueOf(sourceCount),
+                        "Total target occurences= "+String.valueOf(targetCount),
+                        "Total occurences= "+String.valueOf(sourceCount + targetCount),
+                        "Encoding Replacement Occurrences"
                 });
             }
+
+            // ========================================================
+            // TOTAL OCCURRENCES
+            // ========================================================
+
+            csvRows.add(new String[]{
+                    "",
+                    "",
+                    "Total Encoding Replacements",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    String.valueOf(
+                            encodingTracker.getTotalOccurrences()
+                    ),
+                    "Encoding Replacement Summary"
+            });
         }
 
         Path reportPath =
