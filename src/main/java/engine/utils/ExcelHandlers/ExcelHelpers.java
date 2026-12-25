@@ -529,7 +529,8 @@ public class ExcelHelpers {
 
         Map<String, DataTypes.SpecialColumnConfig> targetSpecialColumnMap =
                 createSpecialColumnMap(targetSpecialColumns);
-
+        EncodingFixTracker encodingTracker =
+                new EncodingFixTracker();
         //reporting variables
         int countOfMismatchValues=0;
         int countOfMatchedAfterTransformation=0;
@@ -835,7 +836,6 @@ public class ExcelHelpers {
                 String comparedValue1 = originalValue1;
                 String comparedValue2 = originalValue2;
 
-                // create special configs
                 DataTypes.SpecialColumnConfig specialConfig1 =
                         sourceSpecialColumnMap.get(column);
                 DataTypes.SpecialColumnConfig specialConfig2 =
@@ -847,7 +847,11 @@ public class ExcelHelpers {
                     comparedValue1 = TransformationHelpers.transformValue(
                             originalValue1,
                             specialConfig1,
-                            row1.values()
+                            row1.values(),
+                            encodingTracker,
+                            "Source",
+                            row1.rowNumber(),
+                            column
                     );
 
                     appliedTransformations.add(
@@ -864,7 +868,11 @@ public class ExcelHelpers {
                     comparedValue2 = TransformationHelpers.transformValue(
                             originalValue2,
                             specialConfig2,
-                            row2.values()
+                            row2.values(),
+                            encodingTracker,
+                            "Target",
+                            row2.rowNumber(),
+                            column
                     );
 
                     appliedTransformations.add(
@@ -949,6 +957,78 @@ public class ExcelHelpers {
                 }
             }
         }
+        Map<String, String> encodingCharacters = new LinkedHashMap<>();
+
+        encodingCharacters.put("â€¢", "Bullet");
+        encodingCharacters.put("â€œ", "Opening quote");
+        encodingCharacters.put("â€", "Closing quote");
+        encodingCharacters.put("â€˜", "Opening single quote");
+        encodingCharacters.put("â€™", "Closing single quote");
+        encodingCharacters.put("â€“", "En dash");
+        encodingCharacters.put("â€”", "Em dash");
+        encodingCharacters.put("â‚¬", "Euro");
+        encodingCharacters.put("Â", "Encoding marker");
+        if (encodingTracker.hasFixes()) {
+
+            // Summary row
+            csvRows.add(new String[]{
+                    "",
+                    "",
+                    "Encoding Fix Summary",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Source file rows modified: "+String.valueOf(
+                            encodingTracker.getModifiedRows("Source")
+                    ),
+                    "Target file rows modified: "+String.valueOf(
+                            encodingTracker.getModifiedRows("Target")
+                    ),
+                    "Total cells modified in both files: "+String.valueOf(
+                            encodingTracker.getTotalModifiedCells()
+                    ),
+                    "Encoding Fix Summary"
+            });
+
+            // Character occurrence rows
+            for (Map.Entry<String, String> entry
+                    : encodingCharacters.entrySet()) {
+
+                String character = entry.getKey();
+                String description = entry.getValue();
+
+                long sourceCount =
+                        encodingTracker.countOccurrences(
+                                "Source",
+                                character
+                        );
+
+                long targetCount =
+                        encodingTracker.countOccurrences(
+                                "Target",
+                                character
+                        );
+
+                if (sourceCount == 0 && targetCount == 0) {
+                    continue;
+                }
+
+                csvRows.add(new String[]{
+                        "",
+                        "",
+                        description + " (" + character + ")",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "Count in source= "+String.valueOf(sourceCount),
+                        "Count in target= "+String.valueOf(targetCount),
+                        "Total count= "+String.valueOf(sourceCount + targetCount),
+                        "Encoding Character Occurrences"
+                });
+            }
+        }
 
         Path reportPath =
                 Path.of((String) configFile.get("resultsPath"));
@@ -963,6 +1043,8 @@ public class ExcelHelpers {
         if (!hasDifferences) {
             Loggers.logInfo("Excel files match.");
         }
+
+
     }
 
     private static void reportDuplicates(

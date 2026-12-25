@@ -154,7 +154,6 @@ public class TransformationHelpers {
             String value,
             String operation,
             String argument) {
-
         return switch (operation) {
 
             case "trim" ->
@@ -173,6 +172,7 @@ public class TransformationHelpers {
                     value + requireArgument(operation, argument);
 
             case "remove" ->
+
                     value.replace(
                             requireArgument(operation, argument),
                             ""
@@ -195,6 +195,22 @@ public class TransformationHelpers {
 
                 yield value.replace(arguments[0], arguments[1]);
             }
+            case "removechars" -> {
+                String chars = requireArgument(operation, argument);
+
+                String result = value;
+
+                for (int i = 0; i < chars.length(); i++) {
+                    result = result.replace(
+                            String.valueOf(chars.charAt(i)),
+                            ""
+                    );
+                }
+
+                yield result;
+            }
+
+            case "fixencoding" ->  fixEncoding(value);
 
             case "removeletters" ->
                     value.replaceAll("[a-zA-Z]", "");
@@ -553,14 +569,22 @@ public class TransformationHelpers {
                     }
 
                 }
+                case "sum", "concat", "concatwith",
+                     "copy", "set", "equals", "formula" -> {
 
-
+                    result = applyRowTransformation(
+                            operation,
+                            transformation.argument(),
+                            rowValues
+                    );
+                }
                 default -> {
 
-                    // Preserve existing null behavior.
                     if (result == null) {
                         return null;
                     }
+
+                    String before = result;
 
                     result = applyTransformation(
                             result,
@@ -621,85 +645,8 @@ public class TransformationHelpers {
         return applyConditionalOperation(
                 currentValue,
                 type,
-                nestedTransformation
-        );
-    }
-
-    // ============================================================
-    // 9. CONDITION EVALUATION
-    // ============================================================
-
-    private static boolean evaluateCondition(
-            String condition,
-            String currentValue,
-            Map<String, String> rowValues) {
-
-        // Check whether the current value is a date.
-        if (condition.equalsIgnoreCase("isdate")) {
-
-            return currentValue != null
-                    && !currentValue.isBlank()
-                    && Helpers.isDate(currentValue);
-        }
-
-        // Check whether the current value is empty.
-        if (condition.equalsIgnoreCase("isempty")) {
-
-            return currentValue == null
-                    || currentValue.isBlank();
-        }
-
-        // Check whether the current value is not empty.
-        if (condition.equalsIgnoreCase("isnotempty")) {
-
-            return currentValue != null
-                    && !currentValue.isBlank();
-        }
-
-        // Cross-column condition.
-        // Example: A=Inactive
-        int equalsIndex = condition.indexOf('~');
-
-        if (equalsIndex >= 0) {
-
-            String columnName = condition.substring(
-                    0,
-                    equalsIndex
-            ).trim();
-
-            String expectedValue = condition.substring(
-                    equalsIndex + 1
-            ).trim();
-
-            if (columnName.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "Missing column name in condition: " + condition
-                );
-            }
-
-            if (rowValues == null) {
-                throw new IllegalArgumentException(
-                        "Row values are required for condition: "
-                                + condition
-                );
-            }
-
-            String actualValue = getColumnValue(
-                    rowValues,
-                    columnName
-            );
-
-            return Objects.equals(
-                    actualValue == null ? null : actualValue.trim(),
-                    expectedValue
-            );
-        }
-
-        // Same-column condition.
-        // Example: when(TBD,setnull)
-        return Objects.equals(
-                currentValue == null ? null : currentValue.trim(),
-                condition
+                nestedTransformation,
+                rowValues
         );
     }
 
@@ -752,7 +699,8 @@ public class TransformationHelpers {
     private static String applyConditionalOperation(
             String value,
             ColumnTypes type,
-            DataTypes.Transformation transformation) {
+            DataTypes.Transformation transformation,
+            Map<String, String> rowValues) {
 
         String operation = transformation.operation()
                 .trim()
@@ -760,12 +708,30 @@ public class TransformationHelpers {
 
         String argument = transformation.argument();
 
-        // Explicit null assignment
+        // Actual Java null
         if (operation.equals("setnull")) {
             return null;
         }
 
-        // Preserve null and blank values
+        // New row-level transformations
+        if (Set.of(
+                "sum",
+                "concat",
+                "concatwith",
+                "copy",
+                "set",
+                "equals",
+                "formula"
+        ).contains(operation)) {
+
+            return applyRowTransformation(
+                    operation,
+                    argument,
+                    rowValues
+            );
+        }
+
+        // Preserve null and blank values for ordinary operations
         if (value == null || value.isBlank()) {
             return value;
         }
@@ -773,13 +739,19 @@ public class TransformationHelpers {
         ColumnTypes operationType = type;
         String actualOperation = operation;
 
-        // Support explicitly typed transformations
+        // Explicitly typed transformations
         int dotIndex = operation.indexOf('.');
 
         if (dotIndex >= 0) {
 
-            String typeName = operation.substring(0, dotIndex);
-            actualOperation = operation.substring(dotIndex + 1);
+            String typeName = operation.substring(
+                    0,
+                    dotIndex
+            );
+
+            actualOperation = operation.substring(
+                    dotIndex + 1
+            );
 
             operationType = switch (typeName) {
 
@@ -803,7 +775,6 @@ public class TransformationHelpers {
             };
         }
 
-        // Execute the transformation using its resolved type
         return applyTransformation(
                 value,
                 operationType,
@@ -986,4 +957,1074 @@ public class TransformationHelpers {
             return false;
         }
     }
+
+    private static String resolveOperand(
+            String expression,
+            Map<String, String> rowValues) {
+
+        if (rowValues == null) {
+            throw new IllegalArgumentException(
+                    "Row values are required for cross-column calculations"
+            );
+        }
+
+        String input = expression.trim();
+
+        if (input.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Empty calculation operand"
+            );
+        }
+
+        // Fixed text: literal(\s-) becomes " -"
+        if (input.startsWith("literal(") && input.endsWith(")")) {
+
+            String literal = input.substring(
+                    "literal(".length(),
+                    input.length() - 1
+            );
+
+            return literal.replace("\\s", " ");
+        }
+
+        // Transform a column before using it in a calculation.
+        // Example: accountingnegative(B)
+        int opening = input.indexOf('(');
+
+        if (opening > 0 && input.endsWith(")")) {
+
+            String operation = input.substring(
+                    0,
+                    opening
+            ).trim().toLowerCase(Locale.ENGLISH);
+
+            String columnName = input.substring(
+                    opening + 1,
+                    input.length() - 1
+            ).trim();
+
+            String value = getColumnValue(rowValues, columnName);
+
+            if (value == null || value.isBlank()) {
+                return value;
+            }
+
+            return switch (operation) {
+
+                case "accountingnegative" ->
+                        applyTransformation(
+                                value,
+                                ColumnTypes.DECIMAL,
+                                new DataTypes.Transformation(
+                                        "accountingnegative",
+                                        null
+                                )
+                        );
+
+                case "trim" ->
+                        value.trim();
+
+                case "uppercase" ->
+                        value.toUpperCase(Locale.ENGLISH);
+
+                case "lowercase" ->
+                        value.toLowerCase(Locale.ENGLISH);
+
+                case "removespaces" ->
+                        value.replaceAll("\\s+", "");
+
+                default ->
+                        throw new IllegalArgumentException(
+                                "Unsupported operand transformation: "
+                                        + operation
+                        );
+            };
+        }
+
+        // Normal column reference
+        return getColumnValue(rowValues, input);
+    }
+
+    private static BigDecimal resolveNumericOperand(
+            String expression,
+            Map<String, String> rowValues) {
+
+        String value = resolveOperand(
+                expression,
+                rowValues
+        );
+
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Empty numeric operand: " + expression
+            );
+        }
+
+        try {
+            return new BigDecimal(value.trim());
+
+        } catch (NumberFormatException e) {
+
+            throw new IllegalArgumentException(
+                    "Cannot use value '" + value
+                            + "' as a number in expression '"
+                            + expression + "'",
+                    e
+            );
+        }
+    }
+
+    private static String sumColumns(
+            String argument,
+            Map<String, String> rowValues) {
+
+        String configuration =
+                requireArgument("sum", argument);
+
+        List<String> operands =
+                splitTopLevel(configuration, ',');
+
+        if (operands.size() < 2) {
+            throw new IllegalArgumentException(
+                    "sum requires at least two operands"
+            );
+        }
+
+        BigDecimal total = BigDecimal.ZERO;
+
+        for (String operand : operands) {
+
+            BigDecimal number = resolveNumericOperand(
+                    operand,
+                    rowValues
+            );
+
+            total = total.add(number);
+        }
+
+        return total.stripTrailingZeros()
+                .toPlainString();
+    }
+
+    private static String concatenateColumns(
+            String argument,
+            Map<String, String> rowValues) {
+
+        List<String> operands = splitTopLevel(
+                requireArgument("concat", argument),
+                ','
+        );
+
+        if (operands.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "concat requires at least one operand"
+            );
+        }
+
+        StringBuilder result = new StringBuilder();
+
+        for (String operand : operands) {
+
+            String value = resolveOperand(
+                    operand,
+                    rowValues
+            );
+
+            if (value != null) {
+                result.append(value);
+            }
+        }
+
+        return result.toString();
+    }
+
+    private static String concatenateWithSeparator(
+            String argument,
+            Map<String, String> rowValues) {
+
+        List<String> operands = splitTopLevel(
+                requireArgument("concatwith", argument),
+                ','
+        );
+
+        if (operands.size() < 3) {
+            throw new IllegalArgumentException(
+                    "concatwith requires a separator and at least two columns"
+            );
+        }
+
+        String separator = operands.get(0)
+                .replace("\\s", " ");
+
+        List<String> values = new ArrayList<>();
+
+        for (int i = 1; i < operands.size(); i++) {
+
+            String value = resolveOperand(
+                    operands.get(i),
+                    rowValues
+            );
+
+            values.add(value == null ? "" : value);
+        }
+
+        return String.join(separator, values);
+    }
+    private static String copyColumn(
+            String argument,
+            Map<String, String> rowValues) {
+
+        return resolveOperand(
+                requireArgument("copy", argument),
+                rowValues
+        );
+    }
+
+    private static String setValue(
+            String argument) {
+
+        return requireArgument("set", argument);
+    }
+
+    private static String compareColumnValue(
+            String argument,
+            Map<String, String> rowValues) {
+
+        List<String> parts = splitTopLevel(
+                requireArgument("equals", argument),
+                ','
+        );
+
+        if (parts.size() != 2) {
+            throw new IllegalArgumentException(
+                    "equals requires equals(ColumnName,expectedValue)"
+            );
+        }
+
+        String actualValue = resolveOperand(
+                parts.get(0),
+                rowValues
+        );
+
+        String expectedValue = parts.get(1).trim();
+
+        return String.valueOf(
+                Objects.equals(actualValue, expectedValue)
+        );
+    }
+
+    private static String applyRowTransformation(
+            String operation,
+            String argument,
+            Map<String, String> rowValues) {
+
+        return switch (operation) {
+
+            case "sum" ->
+                    sumColumns(argument, rowValues);
+
+            case "concat" ->
+                    concatenateColumns(argument, rowValues);
+
+            case "concatwith" ->
+                    concatenateWithSeparator(argument, rowValues);
+
+            case "copy" ->
+                    copyColumn(argument, rowValues);
+
+            case "set" ->
+                    setValue(argument);
+
+            case "equals" ->
+                    compareColumnValue(argument, rowValues);
+            case "formula" ->
+                    evaluateFormula(argument, rowValues);
+            default ->
+                    throw new IllegalArgumentException(
+                            "Unsupported row transformation: "
+                                    + operation
+                    );
+        };
+    }
+
+    private static String evaluateFormula(
+            String expression,
+            Map<String, String> rowValues) {
+
+        if (expression == null || expression.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Formula cannot be empty"
+            );
+        }
+
+        if (rowValues == null) {
+            throw new IllegalArgumentException(
+                    "Row values are required for formula calculations"
+            );
+        }
+
+        class FormulaParser {
+
+            private final String input = expression;
+            private int position = 0;
+
+            private void skipSpaces() {
+                while (position < input.length()
+                        && Character.isWhitespace(input.charAt(position))) {
+                    position++;
+                }
+            }
+
+            private boolean consume(char expected) {
+                skipSpaces();
+
+                if (position < input.length()
+                        && input.charAt(position) == expected) {
+
+                    position++;
+                    return true;
+                }
+
+                return false;
+            }
+
+            private BigDecimal parseExpression() {
+
+                BigDecimal result = parseTerm();
+
+                while (true) {
+
+                    if (consume('+')) {
+                        result = result.add(parseTerm());
+
+                    } else if (consume('-')) {
+                        result = result.subtract(parseTerm());
+
+                    } else {
+                        return result;
+                    }
+                }
+            }
+
+            private BigDecimal parseTerm() {
+
+                BigDecimal result = parseFactor();
+
+                while (true) {
+
+                    if (consume('*')) {
+                        result = result.multiply(parseFactor());
+
+                    } else if (consume('/')) {
+
+                        BigDecimal divisor = parseFactor();
+
+                        if (divisor.compareTo(BigDecimal.ZERO) == 0) {
+                            throw new ArithmeticException(
+                                    "Division by zero in formula: " + input
+                            );
+                        }
+
+                        result = result.divide(
+                                divisor,
+                                10,
+                                RoundingMode.HALF_UP
+                        );
+
+                    } else {
+                        return result;
+                    }
+                }
+            }
+
+            private BigDecimal parseFactor() {
+
+                skipSpaces();
+
+                if (consume('+')) {
+                    return parseFactor();
+                }
+
+                if (consume('-')) {
+                    return parseFactor().negate();
+                }
+
+                // Explicit zero() handling
+                if (input.startsWith("zero(", position)) {
+
+                    position += "zero(".length();
+
+                    String columnName = parseColumnReference();
+
+                    if (!consume(')')) {
+                        throw new IllegalArgumentException(
+                                "Missing ')' after zero() in formula: " + input
+                        );
+                    }
+
+                    String value = getColumnValue(
+                            rowValues,
+                            columnName
+                    );
+
+                    if (value == null || value.isBlank()) {
+                        return BigDecimal.ZERO;
+                    }
+
+                    return parseNumericValue(value, columnName);
+                }
+
+                if (consume('(')) {
+
+                    BigDecimal result = parseExpression();
+
+                    if (!consume(')')) {
+                        throw new IllegalArgumentException(
+                                "Missing closing parenthesis in formula: "
+                                        + input
+                        );
+                    }
+
+                    return result;
+                }
+
+                return parseValue();
+            }
+
+            private String parseColumnReference() {
+
+                skipSpaces();
+
+                if (consume('[')) {
+
+                    int start = position;
+
+                    while (position < input.length()
+                            && input.charAt(position) != ']') {
+                        position++;
+                    }
+
+                    if (position >= input.length()) {
+                        throw new IllegalArgumentException(
+                                "Missing closing ']' in formula: " + input
+                        );
+                    }
+
+                    String column = input.substring(
+                            start,
+                            position
+                    ).trim();
+
+                    position++; // Skip ']'
+
+                    if (column.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "Empty column reference in formula"
+                        );
+                    }
+
+                    return column;
+                }
+
+                int start = position;
+
+                while (position < input.length()) {
+
+                    char current = input.charAt(position);
+
+                    if (Character.isLetterOrDigit(current)
+                            || current == '_') {
+                        position++;
+                    } else {
+                        break;
+                    }
+                }
+
+                if (start == position) {
+                    throw new IllegalArgumentException(
+                            "Expected column reference at position "
+                                    + position + " in formula: " + input
+                    );
+                }
+
+                return input.substring(start, position);
+            }
+
+            private BigDecimal parseValue() {
+
+                skipSpaces();
+
+                // Bracketed column reference
+                if (position < input.length()
+                        && input.charAt(position) == '[') {
+
+                    String columnName = parseColumnReference();
+
+                    String value = getColumnValue(
+                            rowValues,
+                            columnName
+                    );
+
+                    if (value == null || value.isBlank()) {
+                        throw new IllegalArgumentException(
+                                "Empty numeric value for column: "
+                                        + columnName
+                        );
+                    }
+
+                    return parseNumericValue(value, columnName);
+                }
+
+                int start = position;
+
+                while (position < input.length()) {
+
+                    char current = input.charAt(position);
+
+                    if (Character.isLetterOrDigit(current)
+                            || current == '_'
+                            || current == '.') {
+                        position++;
+                    } else {
+                        break;
+                    }
+                }
+
+                if (start == position) {
+                    throw new IllegalArgumentException(
+                            "Unexpected character at position "
+                                    + position + " in formula: " + input
+                    );
+                }
+
+                String token = input.substring(start, position);
+
+                // Numeric constant
+                try {
+                    return new BigDecimal(token);
+                } catch (NumberFormatException ignored) {
+                    // Column reference
+                }
+
+                String value = getColumnValue(
+                        rowValues,
+                        token
+                );
+
+                if (value == null || value.isBlank()) {
+                    throw new IllegalArgumentException(
+                            "Empty numeric value for column: " + token
+                    );
+                }
+
+                return parseNumericValue(value, token);
+            }
+
+            private BigDecimal parseNumericValue(
+                    String value,
+                    String columnName) {
+
+                String normalized = value.trim();
+
+                // Accounting negative: (100) -> -100
+                if (normalized.startsWith("(")
+                        && normalized.endsWith(")")) {
+
+                    normalized = "-"
+                            + normalized.substring(
+                            1,
+                            normalized.length() - 1
+                    ).trim();
+                }
+
+                try {
+                    return new BigDecimal(normalized);
+
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(
+                            "Column '" + columnName
+                                    + "' contains nonnumeric value '"
+                                    + value + "'",
+                            e
+                    );
+                }
+            }
+        }
+
+        FormulaParser parser = new FormulaParser();
+
+        BigDecimal result = parser.parseExpression();
+
+        parser.skipSpaces();
+
+        if (parser.position != expression.length()) {
+            throw new IllegalArgumentException(
+                    "Unexpected content in formula at position "
+                            + parser.position + ": " + expression
+            );
+        }
+
+        return result.stripTrailingZeros()
+                .toPlainString();
+    }
+
+    private static boolean evaluateCondition(
+            String condition,
+            String currentValue,
+            Map<String, String> rowValues) {
+
+        if (condition == null || condition.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Condition cannot be empty"
+            );
+        }
+
+        String expression =
+                removeOuterConditionParentheses(condition.trim());
+
+        // OR has lower precedence than AND
+        List<String> orConditions =
+                splitBooleanConditions(expression, "||");
+
+        if (orConditions.size() > 1) {
+
+            for (String part : orConditions) {
+
+                if (evaluateCondition(
+                        part,
+                        currentValue,
+                        rowValues)) {
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // AND has higher precedence than OR
+        List<String> andConditions =
+                splitBooleanConditions(expression, "&&");
+
+        if (andConditions.size() > 1) {
+
+            for (String part : andConditions) {
+
+                if (!evaluateCondition(
+                        part,
+                        currentValue,
+                        rowValues)) {
+
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // Single condition
+        return evaluateSingleCondition(
+                expression,
+                currentValue,
+                rowValues
+        );
+    }
+    private static List<String> splitBooleanConditions(
+            String expression,
+            String operator) {
+
+        List<String> parts = new ArrayList<>();
+
+        int depth = 0;
+        int start = 0;
+
+        for (int i = 0; i < expression.length(); i++) {
+
+            char current = expression.charAt(i);
+
+            if (current == '(') {
+                depth++;
+            } else if (current == ')') {
+                depth--;
+
+                if (depth < 0) {
+                    throw new IllegalArgumentException(
+                            "Unbalanced condition parentheses: "
+                                    + expression
+                    );
+                }
+            }
+
+            if (depth == 0
+                    && expression.startsWith(operator, i)) {
+
+                String part = expression.substring(
+                        start,
+                        i
+                ).trim();
+
+                if (part.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Empty condition before " + operator
+                    );
+                }
+
+                parts.add(part);
+
+                i += operator.length() - 1;
+                start = i + 1;
+            }
+        }
+
+        if (depth != 0) {
+            throw new IllegalArgumentException(
+                    "Unbalanced condition parentheses: "
+                            + expression
+            );
+        }
+
+        String lastPart = expression.substring(start).trim();
+
+        if (lastPart.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Empty condition after " + operator
+            );
+        }
+
+        parts.add(lastPart);
+
+        return parts;
+    }
+    private static String removeOuterConditionParentheses(
+            String expression) {
+
+        String result = expression.trim();
+
+        while (result.startsWith("(")
+                && result.endsWith(")")) {
+
+            int depth = 0;
+            boolean wrapsEntireExpression = true;
+
+            for (int i = 0; i < result.length(); i++) {
+
+                char current = result.charAt(i);
+
+                if (current == '(') {
+                    depth++;
+                } else if (current == ')') {
+                    depth--;
+
+                    if (depth < 0) {
+                        throw new IllegalArgumentException(
+                                "Unbalanced parentheses: " + result
+                        );
+                    }
+
+                    if (depth == 0
+                            && i < result.length() - 1) {
+
+                        wrapsEntireExpression = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!wrapsEntireExpression) {
+                break;
+            }
+
+            if (depth != 0) {
+                throw new IllegalArgumentException(
+                        "Unbalanced parentheses: " + result
+                );
+            }
+
+            result = result.substring(
+                    1,
+                    result.length() - 1
+            ).trim();
+        }
+
+        return result;
+    }
+    private static boolean evaluateSingleCondition(
+            String condition,
+            String currentValue,
+            Map<String, String> rowValues) {
+
+        // Current value is a date
+        if (condition.equalsIgnoreCase("isdate")) {
+
+            return currentValue != null
+                    && !currentValue.isBlank()
+                    && Helpers.isDate(currentValue);
+        }
+
+        // Current value is empty
+        if (condition.equalsIgnoreCase("isempty")) {
+
+            return currentValue == null
+                    || currentValue.isBlank();
+        }
+
+        // Current value is not empty
+        if (condition.equalsIgnoreCase("isnotempty")) {
+
+            return currentValue != null
+                    && !currentValue.isBlank();
+        }
+
+        // Cross-column equality
+        int equalsIndex = condition.indexOf('~');
+
+        if (equalsIndex >= 0) {
+
+            String columnName = condition.substring(
+                    0,
+                    equalsIndex
+            ).trim();
+
+            String expectedValue = condition.substring(
+                    equalsIndex + 1
+            ).trim();
+
+            if (columnName.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Missing column name in condition: "
+                                + condition
+                );
+            }
+
+            if (rowValues == null) {
+                throw new IllegalArgumentException(
+                        "Row values are required for condition: "
+                                + condition
+                );
+            }
+
+            String actualValue = getColumnValue(
+                    rowValues,
+                    columnName
+            );
+
+            return Objects.equals(
+                    actualValue == null
+                            ? null
+                            : actualValue.trim(),
+                    expectedValue
+            );
+        }
+
+        // Same-column equality
+        return Objects.equals(
+                currentValue == null
+                        ? null
+                        : currentValue.trim(),
+                condition
+        );
+    }
+    private static String fixEncoding(String value) {
+
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+
+        String result = value;
+
+        // ============================================================
+        // 1. CORRUPTED MULTI-CHARACTER SEQUENCES
+        // ============================================================
+
+        Map<String, String> replacements = new LinkedHashMap<>();
+
+        // Quotation marks
+        replacements.put("â€œ", "“");
+        replacements.put("â€\u009D", "”");
+        replacements.put("â€\u009C", "“");
+        replacements.put("â€˜", "‘");
+        replacements.put("â€™", "’");
+        replacements.put("â€’", "’");
+
+        // Dashes
+        replacements.put("â€“", "–");
+        replacements.put("â€”", "—");
+        replacements.put("â€\u0093", "–");
+        replacements.put("â€\u0094", "—");
+
+        // Currency
+        replacements.put("â‚¬", "€");
+        replacements.put("Â£", "£");
+        replacements.put("Â¥", "¥");
+
+        // Bullets and symbols
+        replacements.put("â€¢", "•");
+        replacements.put("â€¦", "…");
+        replacements.put("â„¢", "™");
+        replacements.put("Â®", "®");
+        replacements.put("Â©", "©");
+        replacements.put("Â°", "°");
+        replacements.put("Â±", "±");
+
+        // Spaces
+        replacements.put("Â\u00A0", " ");
+        replacements.put("Â ", " ");
+        replacements.put("\u00A0", " ");
+
+        // ============================================================
+        // 2. APPLY MULTI-CHARACTER REPLACEMENTS FIRST
+        // ============================================================
+
+        for (Map.Entry<String, String> entry : replacements.entrySet()) {
+
+            result = result.replace(
+                    entry.getKey(),
+                    entry.getValue()
+            );
+        }
+
+        // ============================================================
+        // 3. NORMALIZE INDIVIDUAL CHARACTERS
+        // ============================================================
+
+        Map<String, String> individualCharacters = new LinkedHashMap<>();
+
+        // Smart quotes
+        individualCharacters.put("‘", "'");
+        individualCharacters.put("’", "'");
+        individualCharacters.put("“", "\"");
+        individualCharacters.put("”", "\"");
+
+        // Dashes
+        individualCharacters.put("–", "-");
+        individualCharacters.put("—", "-");
+
+        // Spaces
+        individualCharacters.put("\u00A0", " ");
+        individualCharacters.put("\u2007", " ");
+        individualCharacters.put("\u202F", " ");
+
+        // Invisible characters
+        individualCharacters.put("\u200B", "");
+        individualCharacters.put("\uFEFF", "");
+// Bullets
+        replacements.put("\u00E2\u20AC\u00A2", "•"); // â€¢
+        replacements.put("\u00E2\u201A\u00A2", "•"); // â‚¢
+
+// Opening double quotation marks
+        replacements.put("\u00E2\u20AC\u0153", "“"); // â€œ
+        replacements.put("\u00E2\u20AC\u009C", "“");
+
+// Closing double quotation marks
+        replacements.put("\u00E2\u20AC\u009D", "”"); // â€
+        replacements.put("\u00E2\u20AC\u009D", "”");
+
+// Opening single quotation marks
+        replacements.put("\u00E2\u20AC\u02DC", "‘"); // â€˜
+        replacements.put("\u00E2\u20AC\u0098", "‘");
+
+// Closing single quotation marks
+        replacements.put("\u00E2\u20AC\u2122", "’"); // â€™
+        replacements.put("\u00E2\u20AC\u0099", "’");
+
+// Dashes
+        replacements.put("\u00E2\u20AC\u201C", "–"); // â€“
+        replacements.put("\u00E2\u20AC\u0093", "–");
+        replacements.put("\u00E2\u20AC\u201D", "—"); // â€”
+        replacements.put("\u00E2\u20AC\u0094", "—");
+
+// Currency
+        replacements.put("\u00E2\u201A\u00AC", "€"); // â‚¬
+
+// Ellipsis
+        replacements.put("\u00E2\u20AC\u00A6", "…"); // â€¦
+// Opening double quotation mark: â€œ -> “
+        replacements.put("\u00E2\u20AC\u0153", "\u201C");
+
+// Closing double quotation mark: â€ -> ”
+        replacements.put("\u00E2\u20AC\u009D", "\u201D");
+
+// Corrupted standalone Â
+        replacements.put("\u00C2\u00A0", " "); // Â + non-breaking space
+        replacements.put("\u00C2 ", " ");      // Â + normal space
+        // Corrupted Euro symbol: â‚¬ -> €
+        replacements.put("\u00E2\u201A\u00AC", "\u20AC");
+
+// Corrupted non-breaking space: Â  -> normal space
+        replacements.put("\u00C2\u00A0", " ");
+
+// Corrupted opening double quote: â€œ -> “
+        replacements.put("\u00E2\u20AC\u0153", "\u201C");
+        for (Map.Entry<String, String> entry : individualCharacters.entrySet()) {
+
+            result = result.replace(
+                    entry.getKey(),
+                    entry.getValue()
+            );
+        }
+
+        // ============================================================
+        // 4. REMOVE REMAINING CORRUPTED MARKERS
+        // ============================================================
+
+        result = result.replace("\uFFFD", "");
+        result = result.replace("\u0080", "");
+        result = result.replace("\u009D", "");
+
+        // ============================================================
+        // 5. NORMALIZE WHITESPACE
+        // ============================================================
+
+        result = result.replaceAll("[ \\t]+", " ");
+
+        return result;
+    }
+
+    public static boolean hasFixEncoding(
+            DataTypes.SpecialColumnConfig config) {
+
+        if (config == null || config.transformations() == null) {
+            return false;
+        }
+
+        return config.transformations()
+                .stream()
+                .anyMatch(transformation ->
+                        transformation.operation()
+                                .equalsIgnoreCase("fixencoding")
+                );
+    }
+    public static String transformValue(
+            String originalValue,
+            DataTypes.SpecialColumnConfig config,
+            Map<String, String> rowValues,
+            EncodingFixTracker tracker,
+            String file,
+            int rowNumber,
+            String column) {
+
+        // Preserve all existing transformation behavior.
+        String transformedValue = transformValue(
+                originalValue,
+                config,
+                rowValues
+        );
+
+        // Only track columns configured with fixencoding.
+        if (tracker != null
+                && hasTransformation(config, "fixencoding")
+                && !Objects.equals(originalValue, transformedValue)) {
+
+            tracker.record(
+                    file,
+                    rowNumber,
+                    column,
+                    originalValue,
+                    transformedValue
+            );
+        }
+
+        return transformedValue;
+    }
+
 }
